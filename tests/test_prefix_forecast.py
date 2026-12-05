@@ -30,6 +30,23 @@ def _make_univariate_ar1_posterior(h_3d, sigma_eta, phi, alpha):
     })
 
 
+def test_ar1_zero_innovation_forecast_reverts_to_alpha():
+    """With `sigma_eta = 0` the AR(1) forecast is `alpha + phi**(s+1) * (h_T - alpha)`."""
+    from impulso.sv.dynamics import AR1
+
+    rng = np.random.default_rng(0)
+    h = rng.standard_normal((2, 3, 10))
+    phi = rng.uniform(0.5, 0.95, (2, 3))
+    alpha = rng.uniform(-3.0, -1.0, (2, 3))
+    posterior = _make_univariate_ar1_posterior(h, np.zeros((2, 3)), phi, alpha)
+
+    got = AR1().forecast_log_vol(posterior, steps=5, rng=rng)
+
+    s = np.arange(5)
+    expected = alpha[..., None] + phi[..., None] ** (s + 1) * (h[:, :, -1, None] - alpha[..., None])
+    np.testing.assert_allclose(got, expected, rtol=1e-12)
+
+
 class TestRandomWalkPrefixAware:
     """RandomWalk.forecast_log_vol reads {prefix}h and {prefix}sigma_eta."""
 
