@@ -672,8 +672,9 @@ class IdentifiedVAR(ImpulsoBaseModel):
         condition the posterior on feasibility.
 
         The per-draw plausibility statistic includes the prescribed
-        shocks' own magnitude: `q = c̃'(C_A C_A')⁻¹c̃ + |v_S|²` in
-        one-standard-deviation units — prescribing a 3-sd shock registers
+        shocks' own magnitude: `q = c'(C_A C_A' + C_F C_F')⁻¹c + |v_S|²`,
+        with `c` the pins' gap net of the prescribed shocks and `F` the
+        free shocks, in one-standard-deviation units — prescribing a 3-sd shock registers
         as `q += 9` even though prescriptions are substituted. The
         ADPRR-calibrated `q_cal` is finite only under
         `path_uncertainty="unconditional"` with no prescriptions.

@@ -720,9 +720,9 @@ def structural_scenario_engine(
     adjusting=all / no-prescriptions case matches a conditional forecast
     draw-for-draw under a shared seed.
 
-    Plausibility per draw: `q = ctilde'(C_A C_A')^{-1} ctilde + |v_S|^2`
-    — the prescribed shocks' own magnitude registers even though they are
-    substituted. The ADPRR calibration is finite only under
+    Plausibility per draw: `q = c_D'(C_A C_A' + C_F C_F')^{-1} c_D + |v_S|^2`
+    with `c_D = cbar - C_D v_S` — the prescribed shocks' own magnitude
+    registers even though they are substituted. The ADPRR calibration is finite only under
     `path_uncertainty="unconditional"` with no prescriptions.
 
     Returns:
@@ -888,15 +888,19 @@ def _absorb_conditions(
     prescribed and free contributions into the rhs, checks per-draw
     numerical rank, and fills the adjusting entries per the conditioning
     mode. Returns the per-draw condition part of the plausibility
-    statistic, `ctilde'(C_A C_A')^{-1} ctilde`.
+    statistic, `c_D'(C_A C_A' + C_F C_F')^{-1} c_D` with
+    `c_D = cbar - C_D v_S`: the pins' Mahalanobis distance from their
+    unconditional law given the prescriptions, independent of the free draws.
     """
     r = cbar.shape[-1]
     C_A = C_rows[:, :, :, A_flat]
-    ctilde = cbar.copy()
+    c_D = cbar.copy()
     if D_flat:
-        ctilde -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+        c_D -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+    ctilde = c_D.copy()
+    C_F = C_rows[:, :, :, F_flat]
     if F_flat:
-        ctilde -= np.einsum("cdrk,cdk->cdr", C_rows[:, :, :, F_flat], eps_flat[:, :, F_flat])
+        ctilde -= np.einsum("cdrk,cdk->cdr", C_F, eps_flat[:, :, F_flat])
 
     ranks = np.linalg.matrix_rank(C_A)
     if ranks.min() < r:
@@ -930,7 +934,8 @@ def _absorb_conditions(
         eps_flat[:, :, A_flat] = E_A_mean + xi_flat[:, :, A_flat]
     else:
         eps_flat[:, :, A_flat] = E_A_mean
-    return np.einsum("cdr,cdr->cd", ctilde, alpha)
+    G = G_A + np.einsum("cdrk,cdsk->cdrs", C_F, C_F)
+    return np.einsum("cdr,cdr->cd", c_D, np.linalg.solve(G, c_D[..., np.newaxis])[..., 0])
 
 
 def _calibrate_scenario_q(
