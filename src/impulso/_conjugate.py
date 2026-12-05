@@ -188,6 +188,14 @@ class NIWPosterior:
     nu: float
 
 
+def _rescale(Y: np.ndarray, X: np.ndarray, log_scales: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """Whiten rows of ``(Y, X)`` by ``exp(-log_scales)``; identity when ``log_scales`` is ``None``."""
+    if log_scales is None:
+        return Y, X
+    weights = np.exp(-np.asarray(log_scales, dtype=float).ravel())[:, None]
+    return Y * weights, X * weights
+
+
 def _prior_dof(n: int, Xd: np.ndarray) -> int:
     """Prior inverse-Wishart dof: ``n + 2`` plus one per SUR/SOC row of ``Xd``.
 
@@ -271,13 +279,8 @@ def log_marginal_likelihood(
     n = Y.shape[1]
     t_obs = Y.shape[0]
 
-    jacobian = 0.0
-    if log_scales is not None:
-        scales = np.asarray(log_scales, dtype=float).ravel()
-        weights = np.exp(-scales)[:, None]
-        Y = Y * weights
-        X = X * weights
-        jacobian = -n * float(scales.sum())
+    Y, X = _rescale(Y, X, log_scales)
+    jacobian = 0.0 if log_scales is None else -n * float(np.sum(log_scales))
 
     d0 = _prior_dof(n, Xd)
     d_t = d0 + t_obs

@@ -32,7 +32,7 @@ from scipy import optimize
 from scipy.special import expit
 from scipy.stats import gamma as _gamma
 
-from impulso._conjugate import ar1_residual_sd, draw_niw, log_marginal_likelihood, niw_posterior
+from impulso._conjugate import _rescale, ar1_residual_sd, draw_niw, log_marginal_likelihood, niw_posterior
 from impulso._design import build_lag_design_matrix
 from impulso.priors import NIWPrior
 
@@ -111,14 +111,6 @@ def _design(y: np.ndarray, n_lags: int) -> tuple[np.ndarray, np.ndarray]:
     response = cast(np.ndarray, response)
     ones = np.ones((response.shape[0], 1))
     return response, np.hstack([ones, x_lag])
-
-
-def _rescale(Y: np.ndarray, X: np.ndarray, log_scales: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
-    """Whiten rows of ``(Y, X)`` by ``exp(-log_scales)``; identity when ``log_scales`` is ``None``."""
-    if log_scales is None:
-        return Y, X
-    weights = np.exp(-np.asarray(log_scales, dtype=float).ravel())[:, None]
-    return Y * weights, X * weights
 
 
 # --------------------------------------------------------------------------- parameters
@@ -369,7 +361,6 @@ def select_and_sample(  # noqa: C901
         sigma_draws[j] = drawn["Sigma"][0]
         chol_draws[j] = drawn["L"][0]
 
-    _, _, _, _ = unpack(u_mode)  # ensure mode is in-support
     mode = {spec.name: _to_constrained(u_mode[i], los[i], his[i]) for i, spec in enumerate(specs)}
     log_ml_mode, _ = log_ml_and_prior(u_mode)
 
