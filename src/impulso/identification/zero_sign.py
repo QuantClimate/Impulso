@@ -36,7 +36,7 @@ def _signs_ok(values: np.ndarray, rows: np.ndarray, cols: np.ndarray, signs: np.
 
     Returns:
         True if every restricted cell has the required sign. Exact zeros
-        pass, matching `SignRestriction._check_restrictions`.
+        pass.
     """
     if rows.size == 0:
         return True

@@ -10,6 +10,7 @@ from impulso._base import ImpulsoModel
 from impulso._linalg import lag_matrices
 from impulso._posterior import COEFFICIENTS, coefficient_draws
 from impulso.identification._cache import _CACHE_MISS, _PosteriorCache
+from impulso.identification._shared import ordering_permutation, validate_ordering
 
 if TYPE_CHECKING:
     from impulso.data import VARData
@@ -153,10 +154,7 @@ class LongRunRestriction(ImpulsoModel):
     @model_validator(mode="after")
     def _validate_names(self) -> "LongRunRestriction":
         """Reject empty/duplicated orderings and unusable shock labels."""
-        if not self.ordering:
-            raise ValueError("ordering must name at least one variable")
-        if len(set(self.ordering)) != len(self.ordering):
-            raise ValueError(f"ordering contains duplicate variable names: {self.ordering}")
+        validate_ordering(self.ordering)
         if self.shock_names is not None:
             if len(self.shock_names) != len(self.ordering):
                 raise ValueError(
@@ -293,9 +291,9 @@ class LongRunRestriction(ImpulsoModel):
             )
         n_vars = L.shape[-1]
         if n_lags is None:
-            n_lags = posterior[COEFFICIENTS].shape[-1] // n_vars
+            n_lags = coefficient_draws(posterior).shape[-1] // n_vars
 
-        perm = self._permutation(var_names)
+        perm = ordering_permutation(self.ordering, var_names)
         inv = np.argsort(perm)
         M, bad = self._screen(posterior, n_lags, n_vars)
 
@@ -319,18 +317,6 @@ class LongRunRestriction(ImpulsoModel):
         if bad.any():
             P = np.where(bad[..., np.newaxis, np.newaxis], np.nan, P)
         return P
-
-    def _permutation(self, var_names: list[str]) -> np.ndarray:
-        """Positions of `ordering` within `var_names`."""
-        missing = [v for v in self.ordering if v not in var_names]
-        if missing:
-            raise ValueError(f"ordering names variables absent from the data: {missing}. Data has {list(var_names)}.")
-        if len(self.ordering) != len(var_names):
-            raise ValueError(
-                f"ordering must cover every variable: got {len(self.ordering)} names "
-                f"for {len(var_names)} variables ({list(var_names)})."
-            )
-        return np.array([var_names.index(v) for v in self.ordering])
 
     def _screen(self, posterior: "xr.Dataset", n_lags: int, n_vars: int) -> tuple[np.ndarray, np.ndarray]:
         """Build `M = I - sum_j A_j` and flag the draws where `C(1)` is undefined.
@@ -430,9 +416,9 @@ class LongRunRestriction(ImpulsoModel):
             A large condition number means `C(1)` is barely defined; a
             spectral radius above one means the long-run sum diverges.
         """
-        n_vars = posterior[COEFFICIENTS].shape[-2]
+        n_vars = coefficient_draws(posterior).shape[-2]
         if n_lags is None:
-            n_lags = posterior[COEFFICIENTS].shape[-1] // n_vars
+            n_lags = coefficient_draws(posterior).shape[-1] // n_vars
         A = lag_matrices(coefficient_draws(posterior), n_lags)
         M = np.eye(n_vars) - np.sum(A, axis=0)
         return {

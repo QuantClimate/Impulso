@@ -74,10 +74,11 @@ def propagate_contributions(A: list[np.ndarray], impact: np.ndarray) -> np.ndarr
     Args:
         A: Lag coefficient matrices `A_1, ..., A_p`, each `(C, D, n, n)`.
         impact: Contemporaneous impact of shape `(C, D, T, n, S)` where
-            `S` is the shock axis.
+            `S` is the shock axis. Overwritten in place with the result,
+            which avoids a second array of this size; pass a temporary.
 
     Returns:
-        Propagated contributions of shape `(C, D, T, n, S)`.
+        Propagated contributions of shape `(C, D, T, n, S)`: `impact` itself.
 
     Raises:
         ValueError: If `A` is empty or `impact` is not 5-D.
@@ -86,13 +87,9 @@ def propagate_contributions(A: list[np.ndarray], impact: np.ndarray) -> np.ndarr
         raise ValueError("A must contain at least one lag coefficient matrix")
     if impact.ndim != 5:
         raise ValueError(f"impact must be 5-D (chains, draws, T, n_vars, n_shocks), got {impact.ndim}-D")
-    n_lags = len(A)
-    n_chains, n_draws, T, n_vars, n_shocks = impact.shape
-
-    ext = np.zeros((n_chains, n_draws, n_lags + T, n_vars, n_shocks))
-    for t in range(T):
-        c_t = impact[:, :, t, :, :].copy()
-        for i, A_i in enumerate(A):
-            c_t += np.einsum("cdij,cdjs->cdis", A_i, ext[:, :, n_lags + t - 1 - i, :, :])
-        ext[:, :, n_lags + t, :, :] = c_t
-    return ext[:, :, n_lags:, :, :]
+    # Row t only reads rows t-1..t-p, already final, so accumulating in place
+    # is the recursion; lags before t=0 are the zero initial conditions.
+    for t in range(1, impact.shape[2]):
+        for i, A_i in enumerate(A[:t]):
+            impact[:, :, t, :, :] += np.einsum("cdij,cdjs->cdis", A_i, impact[:, :, t - 1 - i, :, :])
+    return impact

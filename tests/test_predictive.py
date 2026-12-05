@@ -375,6 +375,24 @@ class TestPosteriorPredictive:
         assert ppc.posterior_predictive["obs"].shape == (1, 40, 199, 2)
         assert np.isfinite(ppc.posterior_predictive["obs"].values).all()
 
+    def test_student_t_replicates_have_heavy_tailed_innovations(self, var_data_2v):
+        """Under StudentT(nu=5) the innovation variance is nu/(nu-2) = 5/3, as in `forecast`."""
+        import xarray as xr
+
+        from impulso._arviz_compat import make_idata
+        from impulso.observation import StudentT
+
+        c, d, n = 1, 400, 2
+        posterior = xr.Dataset({
+            "B": (("chain", "draw", "var", "coeff"), np.zeros((c, d, n, n))),
+            "intercept": (("chain", "draw", "var"), np.zeros((c, d, n))),
+            "L": (("chain", "draw", "var1", "var2"), np.broadcast_to(np.eye(n), (c, d, n, n)).copy()),
+            "nu": (("chain", "draw"), np.full((c, d), 5.0)),
+        })
+        fitted = FittedVAR.from_posterior(make_idata(posterior=posterior), var_data_2v, 1, error_dist=StudentT(nu=5.0))
+        replicates = fitted.posterior_predictive(seed=0).posterior_predictive["obs"].values
+        assert replicates.var() == pytest.approx(5 / 3, rel=0.05)
+
     def test_plot_ppc_smoke(self, fitted_2v):
         ppc = fitted_2v.posterior_predictive(seed=0)
 

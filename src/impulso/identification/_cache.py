@@ -49,12 +49,6 @@ class _PosteriorCache:
     comparison would not yield a bool.
 
     Adopted by `ProxySVAR._impact_cache` and `LongRunRestriction._lr_cache`.
-    The one remaining identity-keyed memo in this module
-    collapses to the same three lines once its branch merges:
-
-        MaxShare._spectral_cache:
-            self._spectral_cache.get(posterior, (n_lags, target))
-            self._spectral_cache.set(posterior, (n_lags, target), value)
 
     Declare the attribute on the (frozen) scheme with
     `PrivateAttr(default_factory=_PosteriorCache)` so each instance gets

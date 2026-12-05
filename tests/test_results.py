@@ -334,6 +334,16 @@ class TestHistoricalDecompositionResultMethods:
         assert list(dev.columns) == ["gdp", "inf"]
         np.testing.assert_allclose(dev.values, expected.values)
 
+    def test_deviation_excludes_failed_nan_draws(self):
+        """All-NaN draws (failed identification) must drop out of the median,
+        not enter it as a zero sum.
+        """
+        result = _make_hd_result(n_periods=24)
+        hd = result.idata.posterior_predictive["hd"]
+        hd[:, :20] = np.nan
+        expected = hd[:, 20:].sum("shock").median(dim=("chain", "draw")).transpose("time", "response")
+        np.testing.assert_allclose(result.deviation().values, expected.values)
+
 
 def _make_conditional_forecast_result(conditions=(), attrs=None, steps=4, n_vars=2):
     rng = np.random.default_rng(45)

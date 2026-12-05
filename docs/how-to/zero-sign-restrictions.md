@@ -48,7 +48,7 @@ A draw fails when no candidate satisfies the sign restrictions within `n_rotatio
 
 :::{admonition} Failed draws become NaN, not Cholesky
 :class: warning
-`ZeroSignRestriction` fills failed draws with `NaN` and warns once with the count and fraction. It deliberately does **not** fall back to the unrotated factor the way `SignRestriction` does: that fallback would silently break the zero restrictions, which are the whole point of the scheme.
+`ZeroSignRestriction` fills failed draws with `NaN` and warns once with the count and fraction. It deliberately does **not** fall back to the unrotated factor (nor does `SignRestriction`, which delegates to this scheme): that fallback would silently break the zero restrictions, which are the whole point of the scheme.
 
 `NaN` draws propagate into impulse-response and variance-decomposition summaries and are rejected by the scenario methods, so treat a non-trivial failure fraction as a result to act on, not a warning to suppress. Raise `n_rotations`, relax the signs, or set `on_failure="raise"` to stop at the first failure.
 :::
