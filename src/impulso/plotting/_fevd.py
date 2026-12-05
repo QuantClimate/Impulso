@@ -39,7 +39,7 @@ def plot_fevd(
 
     for i, resp in enumerate(result.var_names):
         shares = med[resp].values  # (horizon+1, n_shocks)
-        axes[i].stackplot(horizons, shares.T, labels=result.var_names, alpha=0.8)
+        axes[i].stackplot(horizons, shares.T, labels=result.shock_names, alpha=0.8)
         axes[i].set_ylabel(resp)
         axes[i].set_ylim(0, 1)
         if i == 0:

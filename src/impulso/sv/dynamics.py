@@ -30,15 +30,6 @@ class SVDynamics(Protocol):
         """
         ...
 
-    @property
-    def has_explicit_level(self) -> bool:
-        """Whether the dynamics owns the log-vol level via an explicit intercept
-        (e.g. AR(1)'s `alpha`). Multivariate adapters use this to avoid a
-        redundant outer `mu_i` shift when the dynamics already carries the
-        level. `True` for AR(1), `False` for random-walk.
-        """
-        ...
-
     def build_latent_path(
         self,
         prior_params: dict,
@@ -76,7 +67,6 @@ class RandomWalk(ImpulsoModel):
     """Random-walk log-volatility dynamics (Primiceri 2005)."""
 
     name: Literal["random_walk"] = "random_walk"
-    has_explicit_level: bool = False
 
     def build_latent_path(
         self,
@@ -114,7 +104,6 @@ class AR1(ImpulsoModel):
     """AR(1) log-volatility dynamics (Kim-Shephard-Chib 1998)."""
 
     name: Literal["ar1"] = "ar1"
-    has_explicit_level: bool = True
 
     def build_latent_path(
         self,

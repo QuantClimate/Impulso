@@ -256,7 +256,7 @@ class TestVarFitWithSV:
         det_names = {v.name for v in model.deterministics}
 
         # Per-variable log-vol paths registered.
-        assert "v0_mu" in rv_names and "v1_mu" in rv_names
+        assert "v0_h0" in rv_names and "v1_h0" in rv_names
         assert "v0_sigma_eta" in rv_names and "v1_sigma_eta" in rv_names
         # Shared correlation factor.
         assert "R_chol" in det_names or "R_chol" in rv_names

@@ -411,7 +411,7 @@ class HistoricalDecompositionResult(VARResultBase):
             with one column per variable.
         """
         da = self._pp()["hd"]
-        med = da.sum("shock").median(dim=("chain", "draw")).transpose("time", "response")
+        med = da.sum("shock", skipna=False).median(dim=("chain", "draw")).transpose("time", "response")
         index = pd.DatetimeIndex(da.coords["time"].values, name="time")
         return pd.DataFrame(med.values, index=index, columns=self.var_names)
 
