@@ -274,6 +274,17 @@ class TestConstantCholeskyPath:
         path = adapter.cholesky_path(synthetic_idata_2v.posterior, T=5)
         np.testing.assert_array_equal(path[..., 0, :, :], path[..., 4, :, :])
 
+    def test_paths_are_views_not_per_t_copies(self, synthetic_idata_2v):
+        """The constant factor is broadcast, not materialised `T` times."""
+        adapter = Constant()
+        posterior = synthetic_idata_2v.posterior
+        paths = (
+            adapter.cholesky_path(posterior, T=200),
+            adapter.forecast_cholesky_path(posterior, steps=200, rng=np.random.default_rng(0)),
+        )
+        for path in paths:
+            assert path.strides[2] == 0
+
 
 # --------------------------------------------------------------------------------
 # Per-variable innovation-scale prior (`InnovationScalePrior`,

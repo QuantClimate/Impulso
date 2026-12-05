@@ -178,7 +178,7 @@ print(
 johansen.summary()
 
 # %% [markdown]
-# The criteria disagree in their usual pattern — AIC generous at 11, BIC parsimonious at 2 —
+# The criteria disagree in their usual pattern — AIC generous at 12, BIC parsimonious at 2 —
 # and we take Hannan-Quinn's compromise of 3 lags. Both Johansen statistics then agree on a
 # cointegration rank of **2**: two long-run relationships tie the three series together,
 # leaving a single common stochastic trend.

@@ -431,6 +431,48 @@ class TestFromPosteriorAcceptsExogAndStudentT:
         assert isinstance(fitted.error_dist, StudentT)
 
 
+# --------------- Dim order ---------------
+
+
+class TestFromPosteriorDimOrder:
+    """Named dims may come in any order; every reader must see the canonical layout."""
+
+    def test_transposed_posterior_matches_canonical(self, var_data_exog):
+        from impulso.identification import Cholesky
+
+        canonical = _build_posterior(n_exog=2, nu=5.0)
+        post = get_group_dataset(canonical, "posterior")
+        transposed = make_idata(
+            posterior=post.assign(
+                B=post["B"].transpose("chain", "draw", "coeff", "var"),
+                intercept=post["intercept"].transpose("var", "chain", "draw"),
+                B_exog=post["B_exog"].transpose("exog", "var", "chain", "draw"),
+                nu=post["nu"].transpose("draw", "chain"),
+            )
+        )
+        exog_future = np.ones((3, 2))
+        results = []
+        for idata in (canonical, transposed):
+            fitted = FittedVAR.from_posterior(idata, var_data_exog, n_lags=1, error_dist=StudentT())
+            fc = fitted.forecast(3, seed=0, exog_future=exog_future).idata.posterior_predictive["forecast"]
+            irf = (
+                fitted
+                .set_identification_strategy(Cholesky(ordering=["y1", "y2"]))
+                .impulse_response(4)
+                .idata.posterior_predictive["irf"]
+            )
+            results.append((fc.values, irf.values))
+        np.testing.assert_allclose(results[0][0], results[1][0])
+        np.testing.assert_allclose(results[0][1], results[1][1])
+
+    def test_rejects_shape_only_variable_without_leading_chain_draw(self, var_data):
+        rng = np.random.default_rng(0)
+        bad_l = _cholesky(rng, 2, 2, 5).transpose("var1", "chain", "draw", "var2")
+        idata = _build_posterior(extra={"L": bad_l})
+        with pytest.raises(ValueError, match="'L' has dims"):
+            FittedVAR.from_posterior(idata, var_data, n_lags=1)
+
+
 # --------------- Acceptance: truncated latent own lag ---------------
 
 

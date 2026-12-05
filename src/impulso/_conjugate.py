@@ -13,10 +13,12 @@ Conventions used throughout this module:
 * The coefficient matrix ``B_full`` is ``(n, k)``: row ``i`` holds equation ``i``'s
   coefficients, column ``0`` is the intercept and columns ``1:`` are the lag
   coefficients ordered ``lag1(var0..var_{n-1}), lag2(...), ...``.
-* The inverse-Wishart prior degrees of freedom are fixed to ``d0 = n + 2`` (the
-  smallest value guaranteeing a finite prior mean of ``Sigma``), exactly as in
-  Giannone-Lenza-Primiceri (2015). The dummy observations supply the prior location
-  ``B0``, coefficient covariance ``Omega0`` and scale ``Psi0``.
+* The inverse-Wishart prior degrees of freedom are ``d0 = n + 2`` (the smallest
+  value guaranteeing a finite prior mean of ``Sigma``), exactly as in
+  Giannone-Lenza-Primiceri (2015), plus one per single-unit-root / sum-of-coefficients
+  dummy row: GLP append those rows to the data, so they count as observations. The
+  dummy observations supply the prior location ``B0``, coefficient covariance
+  ``Omega0`` and scale ``Psi0``.
 
 The closed-form log marginal likelihood implemented here equals the reference GLP
 factorisation (cross-checked against the MATLAB port at
@@ -176,13 +178,31 @@ class NIWPosterior:
         V: Posterior coefficient covariance factor ``Omega_T`` of shape ``(k, k)``;
             conditional on ``Sigma`` the coefficient covariance is ``Sigma (x) V``.
         S: Posterior inverse-Wishart scale ``Psi_T`` of shape ``(n, n)``.
-        nu: Posterior inverse-Wishart degrees of freedom ``d_T = n + 2 + T``.
+        nu: Posterior inverse-Wishart degrees of freedom ``d_T = d0 + T`` (see
+            :func:`log_marginal_likelihood` for ``d0``).
     """
 
     B_hat: np.ndarray
     V: np.ndarray
     S: np.ndarray
     nu: float
+
+
+def _rescale(Y: np.ndarray, X: np.ndarray, log_scales: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """Whiten rows of ``(Y, X)`` by ``exp(-log_scales)``; identity when ``log_scales`` is ``None``."""
+    if log_scales is None:
+        return Y, X
+    weights = np.exp(-np.asarray(log_scales, dtype=float).ravel())[:, None]
+    return Y * weights, X * weights
+
+
+def _prior_dof(n: int, Xd: np.ndarray) -> int:
+    """Prior inverse-Wishart dof: ``n + 2`` plus one per SUR/SOC row of ``Xd``.
+
+    The plain Minnesota block of :func:`minnesota_dummies` has ``n * p + n + 1`` rows,
+    which is ``k + n`` for ``k = Xd.shape[1]``; any rows beyond those are SUR/SOC.
+    """
+    return n + 2 + Xd.shape[0] - (Xd.shape[1] + n)
 
 
 def niw_posterior(Y: np.ndarray, X: np.ndarray, Yd: np.ndarray, Xd: np.ndarray) -> NIWPosterior:
@@ -213,7 +233,7 @@ def niw_posterior(Y: np.ndarray, X: np.ndarray, Yd: np.ndarray, Xd: np.ndarray) 
         B_hat=b_stacked.T,
         V=0.5 * (v + v.T),  # symmetrise: inv of an ill-conditioned xtx is not exactly symmetric
         S=resid.T @ resid,
-        nu=float(n + 2 + t_obs),
+        nu=float(_prior_dof(n, np.asarray(Xd)) + t_obs),
     )
 
 
@@ -228,7 +248,10 @@ def log_marginal_likelihood(
     """Closed-form log marginal likelihood of the conjugate VAR (GLP 2015).
 
     The prior is defined by the dummy observations with inverse-Wishart degrees of
-    freedom ``d0 = n + 2``. The value is the conjugate matrix-t marginal likelihood
+    freedom ``d0 = n + 2 + n_extra``, where ``n_extra`` counts the single-unit-root and
+    sum-of-coefficients rows. GLP append those rows to the data and divide by their own
+    marginal likelihood; conditioning the Minnesota prior on them gives this ``d0``
+    and the same value. The value is the conjugate matrix-t marginal likelihood
 
     ``-nT/2 log(pi) + logGamma_n(d_T/2) - logGamma_n(d0/2)
       + n/2 (log|Omega_T| - log|Omega_0|) + d0/2 log|Psi_0| - d_T/2 log|Psi_T|``
@@ -256,15 +279,10 @@ def log_marginal_likelihood(
     n = Y.shape[1]
     t_obs = Y.shape[0]
 
-    jacobian = 0.0
-    if log_scales is not None:
-        scales = np.asarray(log_scales, dtype=float).ravel()
-        weights = np.exp(-scales)[:, None]
-        Y = Y * weights
-        X = X * weights
-        jacobian = -n * float(scales.sum())
+    Y, X = _rescale(Y, X, log_scales)
+    jacobian = 0.0 if log_scales is None else -n * float(np.sum(log_scales))
 
-    d0 = n + 2
+    d0 = _prior_dof(n, Xd)
     d_t = d0 + t_obs
     ys = np.vstack([Y, Yd])
     xs = np.vstack([X, Xd])

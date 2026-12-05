@@ -40,6 +40,10 @@ class SVData(ImpulsoBaseModel):
             raise ValueError(f"y must be 1-D, got shape {self.y.shape}")
         if len(self.index) != self.y.shape[0]:
             raise ValueError(f"index length {len(self.index)} != y length {self.y.shape[0]}")
+        if not self.index.is_unique:
+            raise ValueError("index has duplicate dates; each row must be a distinct period")
+        if not self.index.is_monotonic_increasing:
+            raise ValueError("index must be sorted oldest-first; call series.sort_index() before building the data")
 
     def _validate_length(self) -> None:
         if self.y.shape[0] < self._MIN_OBS:

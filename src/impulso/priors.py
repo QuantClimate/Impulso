@@ -23,7 +23,9 @@ class MinnesotaPrior(ImpulsoModel):
         tightness: Overall shrinkage toward prior mean. Must be > 0. Always fixed, never
             estimated from the data.
         decay: How coefficients shrink on longer lags.
-        cross_shrinkage: Shrinkage on other variables' lags vs own. 0 = only own lags, 1 = equal.
+        cross_shrinkage: Shrinkage on other variables' lags vs own, in (0, 1]. 1 = equal; values
+            near 0 approach independent AR(p) models (0 itself is excluded: it gives the cross
+            terms a zero-variance prior that cannot be sampled).
         own_lag_mean: Prior mean of each variable's own first-lag coefficient
             (the Minnesota δᵢ): 1 for a random-walk series, 0 for a stationary
             one. A scalar applies to every variable; a sequence gives one
@@ -33,7 +35,7 @@ class MinnesotaPrior(ImpulsoModel):
 
     tightness: float = Field(0.1, gt=0)
     decay: Literal["harmonic", "geometric"] = "harmonic"
-    cross_shrinkage: float = Field(0.5, ge=0, le=1)
+    cross_shrinkage: float = Field(0.5, gt=0, le=1)
     own_lag_mean: float | tuple[float, ...] = 1.0
 
     @field_validator("own_lag_mean")

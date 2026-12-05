@@ -155,6 +155,44 @@ class TestPlausibility:
 
         assert mean_q(3.0) > mean_q(1.0)
 
+    def test_q_with_free_shocks_ignores_free_draws(self):
+        """With free shocks, q is the pin's distance under the full law `C_A C_A' + C_F C_F'`.
+
+        It must not depend on the random free-shock draws (seed or mode).
+        """
+        import pandas as pd
+        import xarray as xr
+
+        from impulso.data import VARData
+
+        c, d, n = 1, 50, 2
+        B = np.array([[0.5, 0.8], [0.0, 0.5]])
+        posterior = xr.Dataset({
+            "B": (("chain", "draw", "var", "coeff"), np.broadcast_to(B, (c, d, n, n)).copy()),
+            "intercept": (("chain", "draw", "var"), np.zeros((c, d, n))),
+            "L": (("chain", "draw", "var1", "var2"), np.broadcast_to(np.eye(n), (c, d, n, n)).copy()),
+        })
+        y = np.random.default_rng(0).standard_normal((30, n))
+        data = VARData(endog=y, endog_names=["y1", "y2"], index=pd.date_range("2000", periods=30, freq="QS"))
+        fitted = FittedVAR.from_posterior(make_idata(posterior=posterior), data, 1)
+        identified = fitted.set_identification_strategy(Cholesky(ordering=["y1", "y2"]))
+        conditions = [VariablePath(variable="y1", values=np.array([np.nan, 1.0]))]
+
+        qs = [
+            identified
+            .structural_scenario(
+                steps=2, conditions=conditions, adjusting=["y1"], include_shock_uncertainty=density, seed=seed
+            )
+            .idata.posterior_predictive["plausibility"]
+            .values
+            for density, seed in ((False, 0), (True, 0), (True, 1))
+        ]
+        # Pin on y1 at step 2 loads B[0] on step-1 shocks and e_1 on step-2 shocks (P = I).
+        baseline = (B @ B @ y[-1])[0]
+        expected = (1.0 - baseline) ** 2 / (B[0] @ B[0] + 1.0)
+        for q in qs:
+            np.testing.assert_allclose(q, expected, rtol=1e-10)
+
 
 class TestFeasibility:
     def test_over_determination_errors_at_validation(self, identified_2v):

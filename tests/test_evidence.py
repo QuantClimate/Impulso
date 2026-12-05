@@ -161,8 +161,14 @@ class TestEvidenceValue:
         fitted = ConjugateVAR(lags=2, prior=prior, draws=4, tune=0, seed=1).fit(data)
 
         response, regressors = _design(data.endog, 2)
-        dummies = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
-        expected = _matrix_t_logml(response, regressors, *dummies)
+        yd, xd = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
+        # GLP (2015): the sum-of-coefficients rows are appended to the data and their own
+        # ML divided out; the first k + n dummy rows are the plain Minnesota block.
+        n_plain = xd.shape[1] + data.endog.shape[1]
+        yb, xb, ye, xe = yd[:n_plain], xd[:n_plain], yd[n_plain:], xd[n_plain:]
+        expected = _matrix_t_logml(np.vstack([response, ye]), np.vstack([regressors, xe]), yb, xb) - _matrix_t_logml(
+            ye, xe, yb, xb
+        )
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
 
     def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self):

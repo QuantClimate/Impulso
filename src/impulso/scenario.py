@@ -25,8 +25,12 @@ def _coerce_values(value: float | np.ndarray) -> float | np.ndarray:
     frozen-model contract covers contents, not just attribute rebinding.
     """
     if np.isscalar(value) or (isinstance(value, np.ndarray) and value.ndim == 0):
+        if np.isinf(value):
+            raise ValueError("values must not be infinite; use NaN to leave a step free")
         return float(value)
     arr = np.asarray(value, dtype=np.float64)
+    if np.isinf(arr).any():
+        raise ValueError("values must not be infinite; use NaN to leave a step free")
     if arr.ndim != 1:
         raise ValueError(f"values must be a scalar or 1-D array, got {arr.ndim}-D")
     if arr.size == 0:

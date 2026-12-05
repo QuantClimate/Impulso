@@ -212,9 +212,10 @@ class Constant(ImpulsoModel):
 
         Returns:
             Cholesky factor path of shape (chains, draws, steps, n_vars, n_vars).
+                A read-only broadcast view; `L` is not copied along the time axis.
         """
         L = self.cholesky_at(posterior, t=None)  # (C, D, n, n)
-        return np.broadcast_to(L[:, :, np.newaxis, :, :], (*L.shape[:2], steps, *L.shape[-2:])).copy()
+        return np.broadcast_to(L[:, :, np.newaxis, :, :], (*L.shape[:2], steps, *L.shape[-2:]))
 
     def cholesky_path(self, posterior: "xr.Dataset", T: int) -> np.ndarray:
         """Broadcast the constant Cholesky factor across all in-sample t.
@@ -230,6 +231,7 @@ class Constant(ImpulsoModel):
 
         Returns:
             Cholesky factor path of shape (chains, draws, T, n_vars, n_vars).
+                A read-only broadcast view; `L` is not copied along the time axis.
         """
         L = self.cholesky_at(posterior, t=None)  # (C, D, n, n)
-        return np.broadcast_to(L[:, :, np.newaxis, :, :], (*L.shape[:2], T, *L.shape[-2:])).copy()
+        return np.broadcast_to(L[:, :, np.newaxis, :, :], (*L.shape[:2], T, *L.shape[-2:]))

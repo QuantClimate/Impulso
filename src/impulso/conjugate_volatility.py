@@ -131,10 +131,17 @@ class ConjugateVolatility(ImpulsoModel):
 
         Returns:
             `(chains, draws, n_vars, n_vars)`.
+
+        Raises:
+            ValueError: If `t` is negative or, when the posterior carries its
+                `in_sample_length` attr, not below it.
         """
         base = posterior["L"].values
         if t is None:
             return base.copy()
+        T = posterior.attrs.get("in_sample_length")
+        if t < 0 or (T is not None and t >= T):
+            raise ValueError(f"t={t} is out of range for the in-sample window [0, {T if T is not None else 'T'})")
         scale = self._posterior_scales(posterior, np.asarray([t]))[:, :, 0]  # (C, D)
         return scale[:, :, None, None] * base
 
@@ -220,6 +227,13 @@ class PandemicBreak(ConjugateVolatility):
         return priors
 
     def log_scales(self, theta: dict[str, float], T: int) -> np.ndarray:
+        # An outbreak scale outside the sample is its Pareto(1, 1) prior: infinite mean.
+        if self.start + len(_SCALE_KEYS) > T:
+            raise ValueError(
+                f"PandemicBreak(start={self.start}) does not fit the {T}-observation lag-trimmed sample: "
+                f"its {len(_SCALE_KEYS)} outbreak periods need start <= {T - len(_SCALE_KEYS)}. "
+                "Set start to the break's index in the lag-trimmed data, or drop the break."
+            )
         s_march, s_april, s_may = (theta[key] for key in _SCALE_KEYS)
         rho = theta[_DECAY_KEY]
         return np.log(self._scale_series(s_march, s_april, s_may, rho, np.arange(T)))

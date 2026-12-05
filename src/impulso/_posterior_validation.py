@@ -105,7 +105,7 @@ def _require_shape_only(posterior: xr.Dataset, name: str, expected_trailing: lis
     For a variable PyMC registers via a bare `pm.Deterministic(name, ...)`
     with no `dims=` — `L`, `h`, `R_chol` — the trailing dim *names* are
     synthetic and per-fit (`{name}_dim_0`, ...), so only shape survives
-    across fits: exactly 4 dims including `chain` and `draw`, with the
+    across fits: exactly 4 dims, `chain` and `draw` first, with the
     other two matching `expected_trailing` **in order**. Order matters
     whenever the two trailing axes are not both `n_vars` (e.g. `h`'s
     `(T, n_vars)`), since the adapter that reads the variable back
@@ -122,13 +122,13 @@ def _require_shape_only(posterior: xr.Dataset, name: str, expected_trailing: lis
 
     Raises:
         ValueError: If `name` is absent, does not have exactly 4 dims
-            including `chain` and `draw`, or its trailing shape does not
+            with `chain` and `draw` first, or its trailing shape does not
             equal `expected_trailing`.
     """
     if name not in posterior:
         raise ValueError(f"FittedVAR.from_posterior: posterior is missing required variable {name!r}. {layout}")
     da = posterior[name]
-    if len(da.dims) != 4 or "chain" not in da.dims or "draw" not in da.dims:
+    if len(da.dims) != 4 or da.dims[:2] != ("chain", "draw"):
         raise ValueError(f"FittedVAR.from_posterior: {name!r} has dims {da.dims}. {layout}")
     trailing = [dim for dim in da.dims if dim not in ("chain", "draw")]
     sizes = [da.sizes[dim] for dim in trailing]
@@ -209,7 +209,7 @@ def _validate_constant_cholesky(posterior: xr.Dataset, n_vars: int) -> None:
     share dim names.
     """
     layout = (
-        f"'{CHOLESKY_FACTOR}' must have 4 dims including 'chain' and 'draw', with the remaining two "
+        f"'{CHOLESKY_FACTOR}' must have 4 dims, 'chain' and 'draw' first, with the remaining two "
         f"axes both of size {n_vars} — the lower-triangular Cholesky factor of Sigma that "
         "`Constant.cholesky_at` reads directly from the posterior."
     )
@@ -233,7 +233,7 @@ def _validate_stochastic_volatility(posterior: xr.Dataset, n_vars: int, expected
             have.
     """
     h_layout = (
-        f"'{_LOG_VOLATILITY}' must have 4 dims including 'chain' and 'draw', with the remaining "
+        f"'{_LOG_VOLATILITY}' must have 4 dims, 'chain' and 'draw' first, with the remaining "
         f"two axes of size {expected_t} (in-sample T = len(data.endog) - n_lags) then {n_vars} "
         "(n_vars), in that order — the per-variable log-volatility path "
         "`StochasticVolatility.cholesky_at` reads as `h[:, :, t, :]`."
@@ -241,7 +241,7 @@ def _validate_stochastic_volatility(posterior: xr.Dataset, n_vars: int, expected
     _require_shape_only(posterior, _LOG_VOLATILITY, [expected_t, n_vars], h_layout)
 
     r_layout = (
-        f"'{_MIXING_CHOLESKY}' must have 4 dims including 'chain' and 'draw', with the remaining "
+        f"'{_MIXING_CHOLESKY}' must have 4 dims, 'chain' and 'draw' first, with the remaining "
         f"two axes both of size {n_vars} — the unit-diagonal lower-triangular mixing factor "
         "`StochasticVolatility.cholesky_at` reads directly from the posterior."
     )
