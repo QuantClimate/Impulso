@@ -81,6 +81,15 @@ class TestVARDataValidation:
         with pytest.raises(ValueError, match="index length"):
             VARData(endog=sample_endog, endog_names=endog_names, index=short_index)
 
+    def test_rejects_descending_index(self, sample_endog, sample_index, endog_names):
+        with pytest.raises(ValueError, match="sort_index"):
+            VARData(endog=sample_endog, endog_names=endog_names, index=sample_index[::-1])
+
+    def test_rejects_duplicate_dates(self, sample_endog, endog_names):
+        dup = pd.DatetimeIndex(list(pd.date_range("2000-01-01", periods=50, freq="QS")) * 2).sort_values()
+        with pytest.raises(ValueError, match="duplicate"):
+            VARData(endog=sample_endog, endog_names=endog_names, index=dup)
+
     def test_rejects_exog_names_without_exog(self, sample_endog, sample_index, endog_names):
         with pytest.raises(ValueError, match="exog_names provided without exog"):
             VARData(

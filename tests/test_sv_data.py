@@ -32,6 +32,13 @@ def test_svdata_rejects_length_mismatch():
         SVData(y=y, name="x", index=index)
 
 
+def test_svdata_rejects_descending_index():
+    y = np.random.default_rng(0).standard_normal(30)
+    index = pd.date_range("2000-01-01", periods=30, freq="MS")[::-1]
+    with pytest.raises(ValueError, match="sort_index"):
+        SVData(y=y, name="x", index=index)
+
+
 def test_svdata_rejects_nan():
     rng = np.random.default_rng(0)
     y = rng.standard_normal(30)
