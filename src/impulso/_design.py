@@ -57,13 +57,19 @@ def build_lag_design_matrix(
         * `X_exog`: `exog[n_lags:]` if `exog` was given, else `None`.
 
     Raises:
-        ValueError: If `n_lags` is not positive.
+        ValueError: If `n_lags` is not positive, or if a numpy `endog` has
+            no more rows than `n_lags` (no rows would be left to fit).
     """
     if n_lags < 1:
         raise ValueError(f"n_lags must be positive, got {n_lags}")
 
     lag_blocks = [endog[n_lags - lag : -lag] for lag in range(1, n_lags + 1)]
     if isinstance(endog, np.ndarray):
+        if endog.shape[0] <= n_lags:
+            raise ValueError(
+                f"need more observations than lags: got {endog.shape[0]} observations for {n_lags} lags; "
+                "use fewer lags or a longer sample"
+            )
         x_lag = np.hstack(lag_blocks)
     else:
         import pytensor.tensor as pt

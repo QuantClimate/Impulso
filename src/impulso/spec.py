@@ -935,7 +935,7 @@ class VAR(ImpulsoBaseModel):
     """
 
     lags: int | Literal["aic", "bic", "hq"] = Field(...)
-    max_lags: int | None = None
+    max_lags: int | None = Field(None, ge=1)
     # Concrete adapters are listed ahead of the bare protocol so a dict (from
     # model_dump) is validated against a concrete schema instead of falling through
     # to the protocol arm, which only accepts an already-built instance. No explicit
@@ -1733,7 +1733,7 @@ class VAR(ImpulsoBaseModel):
 
         # Resolve lags
         if isinstance(self.lags, str):
-            max_lags = self.max_lags or 12
+            max_lags = 12 if self.max_lags is None else self.max_lags
             ic = select_lag_order(data, max_lags=max_lags)
             n_lags = getattr(ic, self.lags)
         else:

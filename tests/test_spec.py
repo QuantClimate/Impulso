@@ -58,6 +58,12 @@ class TestVARSpec:
         with pytest.raises(ValueError, match="max_lags is only valid"):
             VAR(lags=4, max_lags=12, prior="minnesota")
 
+    @pytest.mark.parametrize("bad", [0, -1])
+    def test_rejects_non_positive_max_lags(self, bad):
+        """0 used to be falsy-replaced by 12, silently searching lags 1-12."""
+        with pytest.raises(ValidationError):
+            VAR(lags="aic", max_lags=bad)
+
     def test_prior_string_resolves(self):
         spec = VAR(lags=2, prior="minnesota")
         assert isinstance(spec.resolved_prior, MinnesotaPrior)
