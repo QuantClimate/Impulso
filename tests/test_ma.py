@@ -58,7 +58,7 @@ class TestComputeMaPhiSingleDraw:
 
 class TestComputeMaPhiBatched:
     """A_j arrays have shape (C, D, n, n) — the posterior case used by
-    `IdentifiedVAR._ma_coefficients`.
+    `IdentifiedVAR.impulse_response` and `IdentifiedVAR.fevd`.
     """
 
     def test_returns_expected_shape(self):

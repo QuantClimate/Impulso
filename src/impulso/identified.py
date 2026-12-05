@@ -99,14 +99,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
         """Shock coordinate labels from the identification scheme."""
         return self.scheme.shock_coords(n_vars=len(self.var_names))
 
-    def _ma_coefficients(self, B_draws: np.ndarray, n_lags: int, horizon: int) -> np.ndarray:
-        """Compute MA coefficient recursion, vectorised over (chains, draws).
-
-        Returns:
-            Array of shape (C, D, horizon+1, n_vars, n_vars).
-        """
-        return compute_ma_phi(lag_matrices(B_draws, n_lags), horizon)
-
     def shock_matrix(self, at: AtParam = None) -> xr.DataArray:
         """Query the structural shock matrix at a given time index.
 
@@ -272,7 +264,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
             IRFResult with IRF posterior draws.
         """
         B_draws = coefficient_draws(self._posterior())  # (C, D, n, n*p)
-        Phi_arr = self._ma_coefficients(B_draws, self.n_lags, horizon)
+        Phi_arr = compute_ma_phi(lag_matrices(B_draws, self.n_lags), horizon)
         P = self.shock_matrix(at=at)
 
         if "time" in P.dims:
@@ -385,7 +377,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
             FEVDResult with FEVD posterior draws.
         """
         B_draws = coefficient_draws(self._posterior())  # (C, D, n, n*p)
-        Phi_arr = self._ma_coefficients(B_draws, self.n_lags, horizon)
+        Phi_arr = compute_ma_phi(lag_matrices(B_draws, self.n_lags), horizon)
         P = self.shock_matrix(at=at)
 
         if "time" in P.dims:
