@@ -577,6 +577,42 @@ class TestExogPriorWiredIntoModel:
         )
 
 
+class TestInterceptPriorScalesWithData:
+    """The intercept prior is `Normal(0, exog_prior_scale_i * sigma_i)`, not `Normal(0, 1)` in raw units."""
+
+    @staticmethod
+    def _levels_data() -> tuple[VARData, np.ndarray, np.ndarray]:
+        """VAR(1) with mean 1000, intercept 500 and own-lag 0.5, plus its OLS fit."""
+        rng = np.random.default_rng(0)
+        y = np.zeros((200, 2))
+        y[0] = 1000.0
+        for t in range(1, 200):
+            y[t] = 500.0 + 0.5 * y[t - 1] + 5.0 * rng.standard_normal(2)
+        data = VARData(endog=y, endog_names=["a", "b"], index=pd.date_range("2000-01-01", periods=200, freq="MS"))
+        coef = np.linalg.lstsq(np.column_stack([np.ones(199), y[:-1]]), y[1:], rcond=None)[0]
+        return data, coef[0], coef[1:].T
+
+    def test_sd_matches_the_formula(self):
+        data, _, _ = self._levels_data()
+        model, _ = VAR(lags=1, exog_prior_scale=(2.0, 50.0))._build_pymc_model(data)
+        expected = np.array([2.0, 50.0]) * ar1_residual_sd(data.endog)
+        np.testing.assert_allclose(_captured_sigma(model, "intercept"), expected)
+
+    def test_levels_data_does_not_pin_the_intercept_to_zero(self):
+        """The old unit prior made a zero intercept with a unit root beat the OLS fit.
+
+        Compared on the joint log density, not `find_MAP`: the intercept and
+        own lag lie on a ridge (corr ~ -1 at level 1000) the optimisers cannot
+        walk along, so MAP stays at its start whatever the prior.
+        """
+        data, c_ols, b_ols = self._levels_data()
+        model, _ = VAR(lags=1)._build_pymc_model(data)
+        logp, start = model.compile_logp(), model.initial_point()
+        at_ols = logp({**start, "intercept": c_ols, "B": b_ols})
+        at_zero_intercept = logp({**start, "intercept": np.zeros(2), "B": 0.9995 * np.eye(2)})
+        assert at_ols > at_zero_intercept
+
+
 class TestMinnesotaPriorSigmaWiredIntoModel:
     """`VAR._build_pymc_model` passes `ar1_residual_sd(data.endog)` to
     `MinnesotaPrior.build_priors`: the coefficient prior sampled
