@@ -28,6 +28,20 @@ class TestCholesky:
         c = Cholesky(ordering=["a", "b"])
         assert isinstance(c, IdentificationScheme)
 
+    @pytest.mark.parametrize("ordering", [[], ["y1", "y1"]])
+    def test_rejects_empty_or_duplicate_ordering(self, ordering):
+        with pytest.raises(ValidationError, match="ordering"):
+            Cholesky(ordering=ordering)
+
+    @pytest.mark.parametrize(
+        ("ordering", "match"),
+        [(["y1"], "cover every variable"), (["y1", "y3"], "absent from the data")],
+    )
+    def test_identify_rejects_ordering_not_matching_var_names(self, synthetic_idata_2v, ordering, match):
+        L = np.linalg.cholesky(synthetic_idata_2v.posterior["Sigma"].values)
+        with pytest.raises(ValueError, match=match):
+            Cholesky(ordering=ordering).identify(L, ["y1", "y2"])
+
     def test_identify_produces_structural_idata(self):
         """Test Cholesky decomposition on synthetic covariance draws."""
         rng = np.random.default_rng(42)
@@ -119,6 +133,51 @@ class TestSignRestriction:
         assert P.shape == (1, 20, 2, 2)
         assert not np.any(np.isnan(P))
 
+    def test_pattern_needing_reflection_is_satisfiable(self):
+        """With L = I every admissible Q here has det -1, so an SO(n)-only sampler never accepts."""
+        L = np.broadcast_to(np.eye(2), (1, 20, 2, 2)).copy()
+        sr = SignRestriction(
+            restrictions={"y1": {"a": "+", "b": "+"}, "y2": {"a": "+", "b": "-"}},
+            n_rotations=2000,
+            random_seed=0,
+        )
+        P = sr.identify(L, ["y1", "y2"])
+        assert sr.last_diagnostics["sign_restriction_acceptance_rate"] == 1.0
+        assert (P[..., :, 0] >= 0).all()
+        assert (P[..., 0, 1] >= 0).all()
+        assert (P[..., 1, 1] <= 0).all()
+
+    def test_single_variable_negative_sign(self):
+        L = np.ones((1, 3, 1, 1))
+        P = SignRestriction(restrictions={"y": {"s": "-"}}, n_rotations=10, random_seed=0).identify(L, ["y"])
+        np.testing.assert_allclose(P, -L)
+
+    def test_invalid_sign_token_raises(self):
+        with pytest.raises(ValidationError, match="non-sign token"):
+            SignRestriction(restrictions={"y1": {"a": "positive"}})
+
+    def test_shock_named_only_in_second_variable(self, synthetic_idata_2v):
+        L = np.linalg.cholesky(synthetic_idata_2v.posterior["Sigma"].values)
+        sr = SignRestriction(restrictions={"y1": {"a": "+"}, "y2": {"b": "-"}}, n_rotations=500, random_seed=0)
+        assert sr.shock_coords(n_vars=2) == ["a", "b"]
+        P = sr.identify(L, ["y1", "y2"])
+        assert (P[..., 0, 0] >= 0).all()
+        assert (P[..., 1, 1] <= 0).all()
+
+    def test_failed_draws_are_nan_not_cholesky(self, synthetic_idata_2v):
+        L = np.linalg.cholesky(synthetic_idata_2v.posterior["Sigma"].values)
+        sr = SignRestriction(
+            restrictions={"y1": {"a": "+", "b": "+"}, "y2": {"a": "+", "b": "-"}},
+            n_rotations=1,
+            random_seed=0,
+        )
+        with pytest.warns(UserWarning, match="draws are NaN"):
+            P = sr.identify(L, ["y1", "y2"])
+        failed = np.isnan(P).all(axis=(-2, -1))
+        assert failed.any()
+        assert not np.isnan(P[~failed]).any()
+        assert sr.last_diagnostics["sign_restriction_acceptance_rate"] == pytest.approx(1 - failed.mean())
+
     def test_sign_restriction_accepts_restriction_horizon(self):
         """SignRestriction should accept a restriction_horizon parameter."""
         scheme = SignRestriction(
@@ -154,7 +213,7 @@ class TestSignRestriction:
         """identify() with restriction_horizon>0 uses B coefficients and checks horizons."""
         scheme = SignRestriction(
             restrictions={"y1": {"y1": "+"}},
-            n_rotations=100,
+            n_rotations=1000,  # failed draws are NaN, so give every draw enough budget
             restriction_horizon=1,
             random_seed=42,
         )

@@ -310,8 +310,9 @@ _ = plotting.legend_right(ax)
 
 # %% [markdown]
 # The constant vertical gap between the accent and muted curves is `cross_shrinkage`: a factor of
-# $\kappa = 0.5$ applied uniformly across lags. Setting `cross_shrinkage=0`
-# collapses the muted curves to zero and turns the VAR into $n$ independent autoregressions —
+# $\kappa = 0.5$ applied uniformly across lags. A small value such as
+# `cross_shrinkage=1e-3` collapses the muted curves towards zero and turns the VAR into nearly $n$
+# independent autoregressions —
 # useful as a forecasting benchmark, useless for structural work, since a variable that cannot
 # respond to another variable's lags has no dynamic transmission to identify.
 #
@@ -606,7 +607,7 @@ _ = axes[1].legend()
 # | Standard macro VAR (5–8 variables) | The defaults: `tightness=0.1`, `decay="harmonic"`, `cross_shrinkage=0.5` |
 # | Large system (10+ variables) | `tightness=0.05` or lower — {cite:t}`giannoneLenzaPrimiceri2015` show optimal tightness falls as $n$ grows |
 # | Many lags on monthly or weekly data | `decay="geometric"` to kill distant lags, or `decay="harmonic"` if you expect seasonality |
-# | Forecasting benchmark | `cross_shrinkage=0.0` — reduces the VAR to independent AR($p$) models |
+# | Forecasting benchmark | `cross_shrinkage=1e-3` — close to independent AR($p$) models |
 #
 # Rather than trusting a table, fit two or three tightness values and compare. The prior
 # predictive check above costs nothing and rules out the obviously bad end of the range; the

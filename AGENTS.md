@@ -41,9 +41,6 @@ make docs-serve
 
 # Check external links resolve (no notebook execution)
 make docs-linkcheck
-
-# Multi-version test (Python 3.11-3.14)
-uv run tox
 ```
 
 ## Architecture
@@ -99,7 +96,7 @@ All domain models inherit from one of these. Use `object.__setattr__` only for i
 - **Linter/Formatter**: Ruff — line length 120, target py311, auto-fix enabled
 - **Type checker**: ty (configured for `.venv`, Python 3.11). Ignores `unresolved-attribute`, `not-subscriptable`, and `invalid-argument-type` due to ArviZ/PyMC/pandas dynamic attrs.
 - **Prek**: Ruff checks, vulture (dead-code check, `[tool.vulture]` + `vulture_whitelist.py`), and standard hooks (trailing whitespace, TOML/YAML/JSON validation)
-- **CI**: GitHub Actions (`main.yml`) runs on push/PR: `quality` (prek + `uv lock --locked` + `ty check`), `tests-and-type-check` (3.11–3.14 matrix, `-m "not slow"`, Codecov uploaded from the 3.11 and 3.12 legs only — one leg per PyMC/ArviZ family, merged into a single report), `lowest-direct-deps` and `arviz-1-2-compat` (dependency-floor and ArviZ `>=1.2,<2` legs), `wheel-install` (builds the wheel, installs it into a clean environment), and `build-docs` (smoke-renders on PRs with `IMPULSO_DOCS_CI=1`, full-renders with real MCMC on push to `main` with `IMPULSO_DOCS_RESILIENT=1`, restoring the jupyter-cache between runs so one broken notebook cannot block the site). The `@pytest.mark.slow` MCMC suite runs separately via `slow-tests.yml` (3.11/3.12 legs, weekly schedule, `workflow_dispatch`, and push to `main`). Notebook outputs are NOT committed — notebooks execute at build time. A scheduled/on-release full render runs via `full-render-notebooks.yml`. Tutorials read `IMPULSO_DOCS_CI` (smoke draws) and Sphinx sets `IMPULSO_DOCS_BUILD=1` (disables the sampler progress bar).
+- **CI**: GitHub Actions (`main.yml`) runs on push/PR: `quality` (prek + `uv lock --locked` + `ty check`), `tests-and-type-check` (3.11–3.14 matrix, `-m "not slow"`, Codecov uploaded from the 3.11 and 3.12 legs only — one leg per PyMC/ArviZ family, merged into a single report), `lowest-direct-deps` (dependency-floor leg), `wheel-install` (builds the wheel, installs it into a clean environment), and `build-docs` (smoke-renders on PRs with `IMPULSO_DOCS_CI=1`, full-renders with real MCMC on push to `main` with `IMPULSO_DOCS_RESILIENT=1`, restoring the jupyter-cache between runs so one broken notebook cannot block the site). The `@pytest.mark.slow` MCMC suite runs separately via `slow-tests.yml` (3.11/3.12 legs, weekly schedule, `workflow_dispatch`, and push to `main`). Notebook outputs are NOT committed — notebooks execute at build time. A scheduled/on-release full render runs via `full-render-notebooks.yml`. Tutorials read `IMPULSO_DOCS_CI` (smoke draws) and Sphinx sets `IMPULSO_DOCS_BUILD=1` (disables the sampler progress bar).
 
 ## Test Fixtures (`conftest.py`)
 

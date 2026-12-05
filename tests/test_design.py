@@ -84,6 +84,15 @@ def test_rejects_non_positive_n_lags(rng):
         build_lag_design_matrix(endog, 0)
 
 
+@pytest.mark.parametrize("t_obs", [4, 6])
+def test_rejects_sample_no_longer_than_n_lags(rng, t_obs):
+    """T == n_lags left zero likelihood rows, so a fit silently returned the prior."""
+    from impulso._design import build_lag_design_matrix
+
+    with pytest.raises(ValueError, match="more observations than lags"):
+        build_lag_design_matrix(rng.standard_normal((t_obs, 2)), 6)
+
+
 def test_exported_from_public_api():
     import impulso
 

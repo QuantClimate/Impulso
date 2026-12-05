@@ -40,16 +40,17 @@ def _make_irf_result(n_vars=2, horizon=10) -> IRFResult:
     return IRFResult.model_construct(idata=idata, horizon=horizon, var_names=names)
 
 
-def _make_fevd_result(n_vars=2, horizon=10) -> FEVDResult:
+def _make_fevd_result(n_vars=2, horizon=10, shock_names=None) -> FEVDResult:
     rng = np.random.default_rng(42)
     names = [f"y{i + 1}" for i in range(n_vars)]
+    shocks = list(shock_names) if shock_names is not None else names
     # FEVD shares should sum to 1 across shocks
     raw = np.abs(rng.standard_normal((2, 50, horizon + 1, n_vars, n_vars)))
     raw = raw / raw.sum(axis=-1, keepdims=True)
     da = xr.DataArray(
         raw,
         dims=["chain", "draw", "horizon", "response", "shock"],
-        coords={"response": names, "shock": names},
+        coords={"response": names, "shock": shocks},
         name="fevd",
     )
     idata = make_idata(posterior_predictive=xr.Dataset({"fevd": da}))
@@ -104,6 +105,11 @@ class TestPlotIRF:
         fig = plot_irf(result)
         assert fig._suptitle.get_text() == "Impulse Response Functions"
 
+    def test_variable_subset_keeps_every_shock(self):
+        result = _make_irf_result(n_vars=2)
+        fig = plot_irf(result, variables=["y1"])
+        assert [ax.get_title() for ax in fig.axes] == ["y1 -> y1", "y2 -> y1"]
+
 
 class TestPlotFEVD:
     def test_returns_figure(self):
@@ -120,6 +126,13 @@ class TestPlotFEVD:
         result = _make_fevd_result()
         fig = plot_fevd(result)
         assert fig._suptitle.get_text() == "Forecast Error Variance Decomposition"
+
+    def test_legend_labels_come_from_shock_coord(self):
+        """Reordered Cholesky: the shock coord differs from var_names."""
+        result = _make_fevd_result(shock_names=["y2", "y1"])
+        fig = plot_fevd(result)
+        labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
+        assert labels == ["y2", "y1"]
 
 
 class TestPlotHistoricalDecomposition:

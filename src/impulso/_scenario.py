@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from impulso._posterior import (
-    EXOG_COEFFICIENTS,
     coefficient_draws,
     exog_coefficient_draws,
     has_exog_block,
@@ -91,6 +90,8 @@ def structural_shock_context(identified: IdentifiedVAR) -> tuple[np.ndarray, np.
 
     resid = reduced_form_residuals(identified._posterior(), identified.data, identified.n_lags)
     per_t = identified.volatility.is_time_varying
+    if per_t:
+        identified._require_fixed_rotation_per_t("counterfactual")
     P = identified.shock_matrix(at="all" if per_t else None).values
     _require_finite_shock_matrix(P)
     if per_t:
@@ -318,7 +319,7 @@ def resolve_exog_future(
 
     Raises:
         ValueError: On a never-consumed exogenous block, a missing or
-            unexpected `exog_future`, or a shape mismatch.
+            unexpected `exog_future`, a shape mismatch, or non-finite values.
     """
     has_exog = data.exog is not None
     consumed = has_exog_block(posterior)
@@ -335,9 +336,11 @@ def resolve_exog_future(
     if not consumed:
         raise ValueError("exog_future provided but the posterior carries no B_exog.")
     exog_arr = np.asarray(exog_future, dtype=float)
-    n_exog = posterior[EXOG_COEFFICIENTS].shape[-1]
+    n_exog = exog_coefficient_draws(posterior).shape[-1]
     if exog_arr.shape != (steps, n_exog):
         raise ValueError(f"exog_future must have shape ({steps}, {n_exog}), got {exog_arr.shape}.")
+    if not np.isfinite(exog_arr).all():
+        raise ValueError("exog_future must be finite; it contains NaN or infinite values.")
     return exog_arr
 
 
@@ -721,9 +724,9 @@ def structural_scenario_engine(
     adjusting=all / no-prescriptions case matches a conditional forecast
     draw-for-draw under a shared seed.
 
-    Plausibility per draw: `q = ctilde'(C_A C_A')^{-1} ctilde + |v_S|^2`
-    — the prescribed shocks' own magnitude registers even though they are
-    substituted. The ADPRR calibration is finite only under
+    Plausibility per draw: `q = c_D'(C_A C_A' + C_F C_F')^{-1} c_D + |v_S|^2`
+    with `c_D = cbar - C_D v_S` — the prescribed shocks' own magnitude
+    registers even though they are substituted. The ADPRR calibration is finite only under
     `path_uncertainty="unconditional"` with no prescriptions.
 
     Returns:
@@ -889,15 +892,19 @@ def _absorb_conditions(
     prescribed and free contributions into the rhs, checks per-draw
     numerical rank, and fills the adjusting entries per the conditioning
     mode. Returns the per-draw condition part of the plausibility
-    statistic, `ctilde'(C_A C_A')^{-1} ctilde`.
+    statistic, `c_D'(C_A C_A' + C_F C_F')^{-1} c_D` with
+    `c_D = cbar - C_D v_S`: the pins' Mahalanobis distance from their
+    unconditional law given the prescriptions, independent of the free draws.
     """
     r = cbar.shape[-1]
     C_A = C_rows[:, :, :, A_flat]
-    ctilde = cbar.copy()
+    c_D = cbar.copy()
     if D_flat:
-        ctilde -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+        c_D -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+    ctilde = c_D.copy()
+    C_F = C_rows[:, :, :, F_flat]
     if F_flat:
-        ctilde -= np.einsum("cdrk,cdk->cdr", C_rows[:, :, :, F_flat], eps_flat[:, :, F_flat])
+        ctilde -= np.einsum("cdrk,cdk->cdr", C_F, eps_flat[:, :, F_flat])
 
     ranks = np.linalg.matrix_rank(C_A)
     if ranks.min() < r:
@@ -931,7 +938,8 @@ def _absorb_conditions(
         eps_flat[:, :, A_flat] = E_A_mean + xi_flat[:, :, A_flat]
     else:
         eps_flat[:, :, A_flat] = E_A_mean
-    return np.einsum("cdr,cdr->cd", ctilde, alpha)
+    G = G_A + np.einsum("cdrk,cdsk->cdrs", C_F, C_F)
+    return np.einsum("cdr,cdr->cd", c_D, np.linalg.solve(G, c_D[..., np.newaxis])[..., 0])
 
 
 def _calibrate_scenario_q(

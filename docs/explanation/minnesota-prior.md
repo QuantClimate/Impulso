@@ -59,7 +59,7 @@ where $\sigma_i$ is the AR(1) residual standard deviation of variable $i$ (`impu
 |-----------|--------|---------|---------|
 | `tightness` | $\lambda$ | `0.1` | Overall shrinkage. $\lambda \to 0$ freezes the model at the random walk; $\lambda \to \infty$ recovers OLS. Must be $> 0$. |
 | `decay` | $d(l)$ | `"harmonic"` | How fast the prior tightens on longer lags. `"harmonic"`: $1/l$. `"geometric"`: $1/l^2$. |
-| `cross_shrinkage` | $\kappa$ | `0.5` | Shrinkage on other variables' lags relative to own lags. $\kappa = 0$ reduces the VAR to $n$ independent AR($p$) models; $\kappa = 1$ treats own and cross lags alike. Must lie in $[0, 1]$. |
+| `cross_shrinkage` | $\kappa$ | `0.5` | Shrinkage on other variables' lags relative to own lags. $\kappa \to 0$ approaches $n$ independent AR($p$) models; $\kappa = 1$ treats own and cross lags alike. Must lie in $(0, 1]$: $\kappa = 0$ is a zero-variance prior that cannot be sampled. |
 | `own_lag_mean` | $\delta_i$ | `1.0` | Prior mean of each variable's own first lag. A scalar applies to every variable; a tuple gives one entry per variable, in `endog_names` order. Must be finite. |
 
 $\sigma_i / \sigma_j$ is not a hyperparameter — it is always on, derived from the data, and has no opt-out.

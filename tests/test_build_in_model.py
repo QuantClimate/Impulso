@@ -104,22 +104,22 @@ class TestWrapperLogpParity:
     def test_gaussian_no_exog(self, rng):
         data = _make_data(rng)
         model, _ = VAR(lags=1)._build_pymc_model(data)
-        assert _model_logp(model) == pytest.approx(-225.00961968371863)
+        assert _model_logp(model) == pytest.approx(-233.7531820476407)
 
     def test_gaussian_with_exog(self, rng):
         data = _make_data(rng, exog_names=["z"])
         model, _ = VAR(lags=1)._build_pymc_model(data)
-        assert _model_logp(model) == pytest.approx(-235.5508133506178)
+        assert _model_logp(model) == pytest.approx(-244.2943757145399)
 
     def test_student_t_no_exog(self, rng):
         data = _make_data(rng)
         model, _ = VAR(lags=1, error_dist="student_t")._build_pymc_model(data)
-        assert _model_logp(model) == pytest.approx(-226.43783005847177)
+        assert _model_logp(model) == pytest.approx(-235.18139242239414)
 
     def test_student_t_with_exog(self, rng):
         data = _make_data(rng, exog_names=["z"])
         model, _ = VAR(lags=1, error_dist="student_t")._build_pymc_model(data)
-        assert _model_logp(model) == pytest.approx(-236.97902372537095)
+        assert _model_logp(model) == pytest.approx(-245.72258608929332)
 
 
 class TestLagDesignMatrixUsage:
@@ -790,7 +790,7 @@ class TestInterceptEquations:
         default behaviour is unchanged."""
         data = _make_data(rng)
         model, _ = VAR(lags=1)._build_pymc_model(data)
-        assert _model_logp(model) == pytest.approx(-225.00961968371863)
+        assert _model_logp(model) == pytest.approx(-233.7531820476407)
 
 
 def _build(spec, endog, data, **kwargs):

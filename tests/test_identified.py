@@ -670,3 +670,39 @@ class TestLongRunRestrictionPipeline:
 
         assert np.isnan(contributions[0, :5]).all()
         assert not np.isnan(contributions[0, 5:]).any()
+
+
+class TestRotationConsistency:
+    """Rotation-sampling schemes must not mix rotations within one quantity."""
+
+    @staticmethod
+    def _identified(synthetic_idata_2v, var_data_2v, volatility):
+        from impulso.identification import SignRestriction
+
+        return IdentifiedVAR.model_construct(
+            idata=synthetic_idata_2v,
+            n_lags=1,
+            data=var_data_2v,
+            var_names=["y1", "y2"],
+            volatility=volatility,
+            scheme=SignRestriction(restrictions={"y1": {"a": "+"}}, n_rotations=50),
+        )
+
+    def test_at_spellings_share_one_rotation_under_constant_volatility(self, synthetic_idata_2v, var_data_2v):
+        from impulso.volatility import Constant
+
+        identified = self._identified(synthetic_idata_2v, var_data_2v, Constant())  # random_seed=None
+        P_none = identified.shock_matrix(at=None).values
+        np.testing.assert_array_equal(identified.shock_matrix(at="last").values, P_none)
+        np.testing.assert_array_equal(identified.shock_matrix(at=0).values, P_none)
+
+    def test_per_period_paths_refuse_rotation_sampling_under_time_varying_volatility(
+        self, synthetic_idata_2v, var_data_2v
+    ):
+        from impulso.volatility import Constant
+
+        identified = self._identified(synthetic_idata_2v, var_data_2v, Constant(is_time_varying=True))
+        with pytest.raises(ValueError, match="historical_decomposition under time-varying volatility"):
+            identified.historical_decomposition()
+        with pytest.raises(ValueError, match="counterfactual under time-varying volatility"):
+            identified.counterfactual(shocks=[])

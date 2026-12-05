@@ -6,6 +6,7 @@ bare-name univariate call.
 """
 
 import numpy as np
+import pytest
 import xarray as xr
 
 from impulso._arviz_compat import get_group_dataset
@@ -27,6 +28,23 @@ def _make_univariate_ar1_posterior(h_3d, sigma_eta, phi, alpha):
         "phi": (("chain", "draw"), phi),
         "alpha": (("chain", "draw"), alpha),
     })
+
+
+def test_ar1_zero_innovation_forecast_reverts_to_alpha():
+    """With `sigma_eta = 0` the AR(1) forecast is `alpha + phi**(s+1) * (h_T - alpha)`."""
+    from impulso.sv.dynamics import AR1
+
+    rng = np.random.default_rng(0)
+    h = rng.standard_normal((2, 3, 10))
+    phi = rng.uniform(0.5, 0.95, (2, 3))
+    alpha = rng.uniform(-3.0, -1.0, (2, 3))
+    posterior = _make_univariate_ar1_posterior(h, np.zeros((2, 3)), phi, alpha)
+
+    got = AR1().forecast_log_vol(posterior, steps=5, rng=rng)
+
+    s = np.arange(5)
+    expected = alpha[..., None] + phi[..., None] ** (s + 1) * (h[:, :, -1, None] - alpha[..., None])
+    np.testing.assert_allclose(got, expected, rtol=1e-12)
 
 
 class TestRandomWalkPrefixAware:
@@ -196,12 +214,11 @@ class TestForecastCholeskyPathUsesPrefix:
 
 
 class TestForecastLevelComposition:
-    """The forecast must reproduce `build_pymc_latent`'s composition.
+    """The forecast must start from the in-sample log-vol level.
 
-    In sample, random-walk dynamics registers `h[..., i] = v{i}_h + v{i}_mu`
-    — the level lives *outside* the extrapolated path. A forecast that reads
-    only `v{i}_h` therefore sits at `exp(-mu_i / 2)` times the right scale,
-    silently, with the in-sample fit looking perfect.
+    `forecast_log_vol` extrapolates `v{i}_h`, which `build_pymc_latent`
+    stacks unchanged into `h`, so the zero-innovation forecast must
+    continue `h[..., -1, i]` exactly.
     """
 
     @staticmethod
@@ -231,42 +248,30 @@ class TestForecastLevelComposition:
         for s in range(steps):
             np.testing.assert_allclose(got[:, :, s, :], expected, rtol=1e-12)
 
-    def test_level_is_not_double_counted(self, synthetic_sv_idata_2v):
-        """The level is added exactly once, not twice.
-
-        A fix that added `v{i}_mu` on top of an already-levelled path would
-        pass the continuity test above only if `mu` were zero. Pin it against
-        the independently composed expectation.
+    def test_old_layout_with_outer_level_raises(self, synthetic_sv_idata_2v):
+        """Posteriors from before the outer `v{i}_mu` was removed would
+        forecast at `exp(-mu_i / 2)` times the right scale; refuse them.
         """
         from impulso.sv.spec import StochasticVolatility
 
-        posterior = self._zeroed_innovations(synthetic_sv_idata_2v.posterior)
-        path = StochasticVolatility().forecast_cholesky_path(posterior, steps=1, rng=np.random.default_rng(0))
+        posterior = synthetic_sv_idata_2v.posterior.copy()
+        posterior["v0_mu"] = posterior["v0_sigma_eta"]
+        with pytest.raises(ValueError, match="v0_mu"):
+            StochasticVolatility().forecast_cholesky_path(posterior, steps=1, rng=np.random.default_rng(0))
 
-        got = np.diagonal(path, axis1=-2, axis2=-1)[:, :, 0, :]
-        for i in range(2):
-            manual = np.exp((posterior[f"v{i}_h"].values[:, :, -1] + posterior[f"v{i}_mu"].values) / 2)
-            np.testing.assert_allclose(got[:, :, i], manual, rtol=1e-12)
-
-    def test_ar1_needs_no_outer_level(self, synthetic_sv_idata_2v):
-        """AR(1) carries the level in `alpha`, so no `v{i}_mu` may be read.
-
-        `build_pymc_latent` registers no outer `mu_i` when
-        `has_explicit_level` is True, so a posterior from an AR(1) fit has
-        no `v{i}_mu` at all — reading one would raise.
-        """
+    def test_ar1_forecast_shape(self, synthetic_sv_idata_2v):
+        """AR(1) reads its level from `v{i}_alpha`."""
         from impulso.sv.dynamics import AR1
         from impulso.sv.spec import StochasticVolatility
 
         base = get_group_dataset(synthetic_sv_idata_2v, "posterior")
         n_chains, n_draws, _, n_vars = base["h"].shape
-        posterior = base.drop_vars([f"v{i}_mu" for i in range(n_vars)])
+        posterior = base.copy()
         for i in range(n_vars):
             posterior[f"v{i}_phi"] = (("chain", "draw"), np.full((n_chains, n_draws), 0.95))
             posterior[f"v{i}_alpha"] = (("chain", "draw"), np.full((n_chains, n_draws), -0.05))
 
         sv = StochasticVolatility(dynamics=AR1())
-        assert sv.resolved_dynamics.has_explicit_level
         path = sv.forecast_cholesky_path(posterior, steps=3, rng=np.random.default_rng(0))
         assert path.shape == (n_chains, n_draws, 3, n_vars, n_vars)
         assert np.all(np.isfinite(path))
