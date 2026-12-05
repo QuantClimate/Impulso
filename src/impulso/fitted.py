@@ -347,7 +347,18 @@ class FittedVAR(ImpulsoBaseModel):
         if simulate_innovations:
             rng = np.random.default_rng(seed) if not isinstance(seed, np.random.Generator) else seed
             L_path = self.volatility.cholesky_path(posterior, T=mu.shape[2])  # (C, D, T, n, n)
-            eps = rng.standard_normal(mu.shape)
+            if self.error_dist.is_heavy_tailed:
+                # Per-date draws through the error-distribution seam, as in `forecast`;
+                # the Gaussian branch keeps one call so existing seeds reproduce.
+                eps = np.stack(
+                    [
+                        self.error_dist.draw_standardised_innovations((*mu.shape[:2], mu.shape[3]), rng, posterior)
+                        for _ in range(mu.shape[2])
+                    ],
+                    axis=2,
+                )
+            else:
+                eps = rng.standard_normal(mu.shape)
             y_rep = mu + np.einsum("cdtij,cdtj->cdti", L_path, eps)
 
         # Explicit-dim tuple form, as in `identified.py`: a `from_df` index may
