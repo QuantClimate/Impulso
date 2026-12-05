@@ -317,7 +317,7 @@ def resolve_exog_future(
 
     Raises:
         ValueError: On a never-consumed exogenous block, a missing or
-            unexpected `exog_future`, or a shape mismatch.
+            unexpected `exog_future`, a shape mismatch, or non-finite values.
     """
     has_exog = data.exog is not None
     consumed = has_exog_block(posterior)
@@ -337,6 +337,8 @@ def resolve_exog_future(
     n_exog = exog_coefficient_draws(posterior).shape[-1]
     if exog_arr.shape != (steps, n_exog):
         raise ValueError(f"exog_future must have shape ({steps}, {n_exog}), got {exog_arr.shape}.")
+    if not np.isfinite(exog_arr).all():
+        raise ValueError("exog_future must be finite; it contains NaN or infinite values.")
     return exog_arr
 
 

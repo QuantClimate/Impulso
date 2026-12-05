@@ -26,6 +26,7 @@ variable shared across the whole observation vector:
 variable would sample from.
 """
 
+import math
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import numpy as np
@@ -226,6 +227,11 @@ class StudentT(ImpulsoModel):
 
     @model_validator(mode="after")
     def _validate_nu(self) -> Self:
+        if not isinstance(self.nu, str) and not math.isfinite(self.nu):
+            raise ValueError(
+                f"nu must be finite, got {self.nu}. For Gaussian errors use "
+                "error_dist='gaussian'; otherwise pass a finite nu or nu='infer'."
+            )
         if not isinstance(self.nu, str) and self.nu <= self.NU_LOWER:
             raise ValueError(
                 f"nu must be > {self.NU_LOWER}, got {self.nu}. At or below "

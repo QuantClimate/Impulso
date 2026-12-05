@@ -35,6 +35,11 @@ class TestConfiguration:
         with pytest.raises(ValidationError, match="must be > 2"):
             StudentT(nu=bad_nu)
 
+    @pytest.mark.parametrize("bad_nu", [float("inf"), float("nan")])
+    def test_student_t_rejects_non_finite_nu(self, bad_nu):
+        with pytest.raises(ValidationError, match="finite"):
+            StudentT(nu=bad_nu)
+
     def test_student_t_accepts_nu_just_above_two(self):
         assert StudentT(nu=2.0001).nu == pytest.approx(2.0001)
 
