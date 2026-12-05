@@ -195,6 +195,25 @@ class TestMarginalLikelihood:
         scipy_val = mvt.logpdf(y.ravel(), loc=(x @ b0).ravel(), shape=(psi0 / d0) * a_mat, df=d0)
         assert abs(log_marginal_likelihood(y, x, yd, xd) - scipy_val) < 1e-7
 
+    def test_sur_soc_rows_count_as_observations(self):
+        """GLP (2015) append the SUR/SOC rows to the data and divide by their own ML.
+
+        So the evidence factorises as `ML(data + extra | Minnesota) / ML(extra | Minnesota)`
+        and the posterior dof include the `n + 1` extra rows.
+        """
+        series = _make_series(seed=1, n=3, t_full=120)
+        sigma = ar1_residual_sd(series)
+        y, x = _make_yx(series, 2)
+        kw = {"lam": 0.2, "decay": 2.0, "cross": 1.0, "sigma": sigma}
+        yb, xb = minnesota_dummies(series, 2, **kw)
+        yf, xf = minnesota_dummies(series, 2, mu_soc=1.0, mu_sur=1.0, **kw)
+        ye, xe = yf[len(yb) :], xf[len(xb) :]
+        stacked_y, stacked_x = np.vstack([y, ye]), np.vstack([x, xe])
+
+        glp = log_marginal_likelihood(stacked_y, stacked_x, yb, xb) - log_marginal_likelihood(ye, xe, yb, xb)
+        assert log_marginal_likelihood(y, x, yf, xf) == pytest.approx(glp, abs=1e-8)
+        assert niw_posterior(y, x, yf, xf).nu == niw_posterior(stacked_y, stacked_x, yb, xb).nu
+
 
 # ------------------------------------------------------------- gate 3: Jacobian exactness
 
