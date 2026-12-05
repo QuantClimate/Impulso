@@ -35,6 +35,6 @@ irf = identified.impulse_response(horizon=20)
 - More restrictions = fewer valid rotations found per draw. If
   identification is too tight, consider relaxing some constraints.
 - Increase `n_rotations` if many draws fail to find a valid rotation
-  (the default fallback is plain Cholesky).
+  (failed draws are `NaN`, and a warning reports how many).
 - Set `random_seed` for reproducibility.
 :::

@@ -7,8 +7,8 @@ from impulso._ma import compute_ma_phi
 
 
 class TestComputeMaPhiSingleDraw:
-    """A_j arrays have shape (n, n) — the per-rotation case used by
-    `SignRestriction._check_restrictions_at_horizons`.
+    """A_j arrays have shape (n, n) — the per-draw case used by
+    `ZeroSignRestriction.identify`.
     """
 
     def test_horizon_zero_returns_identity(self):

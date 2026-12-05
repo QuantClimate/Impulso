@@ -364,15 +364,9 @@ class TestHorizonSigns:
 
 class TestSignOnlyEquivalence:
     def test_matches_sign_restriction_without_zeros(self, synthetic_idata_2v):
-        """No zeros => the recursion is Gram-Schmidt on Gaussians, i.e. Haar.
+        """`SignRestriction` is the sign-only case of this scheme and delegates to it.
 
-        `SignRestriction` draws from SO(n) via `special_ortho_group`; this
-        scheme draws from O(n). With one named shock the second column is
-        unidentified, so the two accepted-P laws coincide (a reflection only
-        flips the unpinned column). Tolerances are coarse on purpose: this
-        is a two-sample Monte Carlo comparison on 2 x 50 draws, so the
-        sampling error on an acceptance rate near 0.5 is order 0.05 and the
-        means of the restricted cells are noisier still.
+        With the same seed the two return identical draws and acceptance rates.
         """
         L = synthetic_idata_2v.posterior["L"].values
         zs = ZeroSignRestriction(
@@ -389,14 +383,10 @@ class TestSignOnlyEquivalence:
         P_zs = zs.identify(L, ["y1", "y2"])
         P_sr = sr.identify(L, ["y1", "y2"])
 
-        rate_zs = zs.last_diagnostics["zero_sign_acceptance_rate"]
-        rate_sr = sr.last_diagnostics["sign_restriction_acceptance_rate"]
-        assert abs(rate_zs - rate_sr) < 0.15
-
-        for row in (0, 1):
-            m_zs = float(np.nanmean(P_zs[..., row, 0]))
-            m_sr = float(np.nanmean(P_sr[..., row, 0]))
-            assert abs(m_zs - m_sr) < 0.15, f"row {row}: {m_zs:g} vs {m_sr:g}"
+        np.testing.assert_array_equal(P_zs, P_sr)
+        assert (
+            zs.last_diagnostics["zero_sign_acceptance_rate"] == sr.last_diagnostics["sign_restriction_acceptance_rate"]
+        )
 
 
 # --------------------------------------------------------------------------
