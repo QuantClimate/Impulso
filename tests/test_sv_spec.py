@@ -156,30 +156,6 @@ class TestSVDynamicsDiscriminator:
             ar.name = "random_walk"
 
 
-class TestHasExplicitLevel:
-    """SVDynamics adapters expose whether they own the log-vol level (via an
-    intercept like AR(1)'s alpha) so the multivariate SV adapter can avoid a
-    redundant outer mu_i shift."""
-
-    def test_random_walk_has_no_explicit_level(self):
-        from impulso.sv.dynamics import RandomWalk
-
-        assert RandomWalk().has_explicit_level is False
-
-    def test_ar1_has_explicit_level(self):
-        from impulso.sv.dynamics import AR1
-
-        assert AR1().has_explicit_level is True
-
-    def test_has_explicit_level_settable_per_instance(self):
-        # Plain instance field (not ClassVar), so future MSV-style adapters can
-        # override per-instance at construction time.
-        from impulso.sv.dynamics import AR1, RandomWalk
-
-        assert RandomWalk(has_explicit_level=True).has_explicit_level is True
-        assert AR1(has_explicit_level=False).has_explicit_level is False
-
-
 class TestStochasticVolatilityIsVolatilityProcess:
     def test_satisfies_protocol(self):
         """SV is a VolatilityProcess at runtime (after stub methods land)."""
@@ -248,7 +224,6 @@ class TestSVMultivariateBuild:
         assert "v0_h" in det_names
         assert "v1_h" in det_names
         # Per-variable hyperparameters registered as RVs.
-        assert "v0_mu" in rv_names and "v1_mu" in rv_names
         assert "v0_sigma_eta" in rv_names and "v1_sigma_eta" in rv_names
 
     def test_registers_correlation_cholesky(self):
@@ -337,45 +312,35 @@ class TestSVMultivariatePerVariablePriors:
         np.testing.assert_array_equal(calls[1], data[:, 1])
 
 
-class TestSVMultivariateDynamicsAwareLevel:
-    """When the dynamics owns the log-vol level (AR(1) via alpha), the
-    multivariate adapter must not also register a redundant outer mu_i.
+class TestSVMultivariateLevel:
+    """The dynamics' own level parameter (RW `h0`, AR(1) `alpha`) carries the
+    log-vol level; an outer per-variable `mu_i` would be unidentified.
     """
 
-    def test_ar1_dynamics_skips_per_variable_mu(self):
+    @pytest.mark.parametrize("dynamics", ["random_walk", "ar1"])
+    def test_no_per_variable_mu(self, dynamics):
         import pymc as pm
 
-        from impulso.sv.dynamics import AR1
         from impulso.sv.spec import StochasticVolatility
 
-        sv = StochasticVolatility(dynamics=AR1())
-        rng = np.random.default_rng(1)
-        data = rng.standard_normal((30, 2))
+        sv = StochasticVolatility(dynamics=dynamics)
+        data = np.random.default_rng(1).standard_normal((30, 2))
         with pm.Model() as model:
             sv.build_pymc_latent(n_vars=2, T=30, data=data)
 
         names = {v.name for v in model.unobserved_RVs}
-        assert "v0_mu" not in names
-        assert "v1_mu" not in names
-        # Alpha is per-variable and owned by the AR(1) dynamics.
-        assert "v0_alpha" in names
-        assert "v1_alpha" in names
+        assert not {"v0_mu", "v1_mu"} & names
 
-    def test_random_walk_dynamics_keeps_per_variable_mu(self):
+    def test_stacked_path_is_the_per_variable_path(self):
         import pymc as pm
 
-        from impulso.sv.dynamics import RandomWalk
         from impulso.sv.spec import StochasticVolatility
 
-        sv = StochasticVolatility(dynamics=RandomWalk())
-        rng = np.random.default_rng(2)
-        data = rng.standard_normal((30, 2))
+        data = np.random.default_rng(2).standard_normal((30, 2))
         with pm.Model() as model:
-            sv.build_pymc_latent(n_vars=2, T=30, data=data)
-
-        names = {v.name for v in model.unobserved_RVs}
-        assert "v0_mu" in names
-        assert "v1_mu" in names
+            StochasticVolatility().build_pymc_latent(n_vars=2, T=30, data=data)
+        h, v0_h, v1_h = pm.draw([model["h"], model["v0_h"], model["v1_h"]], random_seed=0)
+        np.testing.assert_allclose(h, np.stack([v0_h, v1_h], axis=1))
 
 
 class TestSVCholeskyAt:
