@@ -39,6 +39,13 @@ def test_svdata_rejects_descending_index():
         SVData(y=y, name="x", index=index)
 
 
+def test_svdata_rejects_duplicate_dates():
+    y = np.random.default_rng(0).standard_normal(30)
+    index = pd.DatetimeIndex([*pd.date_range("2000-01-01", periods=29, freq="MS"), pd.Timestamp("2002-05-01")])
+    with pytest.raises(ValueError, match="duplicate"):
+        SVData(y=y, name="x", index=index)
+
+
 def test_svdata_rejects_nan():
     rng = np.random.default_rng(0)
     y = rng.standard_normal(30)
