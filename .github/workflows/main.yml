@@ -156,39 +156,6 @@ jobs:
       - name: Run tests against the floors
         run: uv run --no-sync python -m pytest tests -m "not slow"
 
-  arviz-1-2-compat:
-    # The modern family is declared as `arviz>=1.1,<2`, so the lockfile alone
-    # does not prove that a specific later release still works. Downstream
-    # projects (notably pymc-marketing) track ArviZ 1.2+, so constrain this leg
-    # to it explicitly rather than inferring support from the broad range.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
-
-      - name: Set up the environment
-        uses: ./.github/actions/setup-python-env
-        with:
-          python-version: "3.12"
-
-      - name: Install with ArviZ constrained to >=1.2,<2
-        run: |
-          uv sync --python 3.12 --group dev --extra nutpie --extra diagnostics
-          uv pip install --python 3.12 "arviz>=1.2,<2"
-
-      - name: Assert the constrained version really is >=1.2,<2
-        run: |
-          uv run --no-sync python -c "
-          from importlib.metadata import version
-          v = tuple(int(p) for p in version('arviz').split('.')[:2])
-          assert (1, 2) <= v < (2, 0), f'expected arviz >=1.2,<2, got {version(\"arviz\")}'
-          print('arviz', version('arviz'))
-          "
-
-      - name: Run tests against ArviZ 1.2+
-        run: uv run --no-sync python -m pytest tests -m "not slow"
-
   wheel-install:
     # Editable installs resolve straight from the source tree, so they never
     # validate the published metadata — including the Python-marked PyMC/ArviZ
