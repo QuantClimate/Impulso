@@ -28,6 +28,20 @@ class TestCholesky:
         c = Cholesky(ordering=["a", "b"])
         assert isinstance(c, IdentificationScheme)
 
+    @pytest.mark.parametrize("ordering", [[], ["y1", "y1"]])
+    def test_rejects_empty_or_duplicate_ordering(self, ordering):
+        with pytest.raises(ValidationError, match="ordering"):
+            Cholesky(ordering=ordering)
+
+    @pytest.mark.parametrize(
+        ("ordering", "match"),
+        [(["y1"], "cover every variable"), (["y1", "y3"], "absent from the data")],
+    )
+    def test_identify_rejects_ordering_not_matching_var_names(self, synthetic_idata_2v, ordering, match):
+        L = np.linalg.cholesky(synthetic_idata_2v.posterior["Sigma"].values)
+        with pytest.raises(ValueError, match=match):
+            Cholesky(ordering=ordering).identify(L, ["y1", "y2"])
+
     def test_identify_produces_structural_idata(self):
         """Test Cholesky decomposition on synthetic covariance draws."""
         rng = np.random.default_rng(42)
