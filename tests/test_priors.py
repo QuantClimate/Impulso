@@ -34,6 +34,12 @@ class TestMinnesotaPrior:
         with pytest.raises(ValidationError):
             MinnesotaPrior(tightness=bad_tightness)
 
+    @pytest.mark.parametrize("bad_cross", [0.0, -0.1, 1.1])
+    def test_rejects_invalid_cross_shrinkage(self, bad_cross):
+        """0 gives the cross terms a Normal(sigma=0) prior, whose logp is -inf."""
+        with pytest.raises(ValidationError):
+            MinnesotaPrior(cross_shrinkage=bad_cross)
+
     def test_build_priors_returns_dict(self):
         prior = MinnesotaPrior()
         result = prior.build_priors(n_vars=3, n_lags=2, sigma=np.ones(3))
