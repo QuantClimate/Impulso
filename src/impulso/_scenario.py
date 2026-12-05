@@ -90,6 +90,8 @@ def structural_shock_context(identified: IdentifiedVAR) -> tuple[np.ndarray, np.
 
     resid = reduced_form_residuals(identified._posterior(), identified.data, identified.n_lags)
     per_t = identified.volatility.is_time_varying
+    if per_t:
+        identified._require_fixed_rotation_per_t("counterfactual")
     P = identified.shock_matrix(at="all" if per_t else None).values
     _require_finite_shock_matrix(P)
     if per_t:

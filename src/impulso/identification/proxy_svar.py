@@ -112,8 +112,9 @@ class ProxySVAR(ImpulsoBaseModel):
 
         Raises:
             ValueError: If posterior/data/n_lags are missing, the policy
-                variable is unknown, or the instrument does not overlap
-                the estimation sample.
+                variable is unknown, the instrument does not overlap
+                the estimation sample, or the impact column is not finite
+                (zero instrument-policy covariance).
         """
         if posterior is None or data is None or n_lags is None:
             raise ValueError(
@@ -135,7 +136,18 @@ class ProxySVAR(ImpulsoBaseModel):
             z_c = z - z.mean()
             u_c = u - u.mean(axis=2, keepdims=True)
             s = np.einsum("t,cdti->cdi", z_c, u_c) / len(z)  # (C, D, n)
-            d = s / s[:, :, policy_idx][:, :, np.newaxis]  # d[policy] = 1
+            with np.errstate(divide="ignore", invalid="ignore"):
+                d = s / s[:, :, policy_idx][:, :, np.newaxis]  # d[policy] = 1
+            # A non-finite d would make the Householder step below fall back
+            # to the identity, silently returning the Cholesky factor.
+            n_bad = int((~np.isfinite(d)).any(axis=-1).sum())
+            if n_bad:
+                raise ValueError(
+                    f"ProxySVAR impact column is not finite for {n_bad}/{d.shape[0] * d.shape[1]} "
+                    f"posterior draws: the instrument's covariance with the {self.policy_variable!r} "
+                    "residual is zero, so the shock is not identified. Check that the instrument "
+                    "varies over the estimation sample and is relevant for the policy variable."
+                )
 
             # First-stage strength: F of u_policy ~ const + z, per draw.
             f_draws = self._first_stage_f(z_c, u_c[:, :, :, policy_idx])
@@ -147,7 +159,7 @@ class ProxySVAR(ImpulsoBaseModel):
                 "proxy_impact_cache_hit": 0.0,
             }
             self._impact_cache.set((posterior, data), (n_lags,), d)
-            if f_median < 10.0:
+            if not f_median >= 10.0:  # also catches a NaN F
                 import warnings
 
                 warnings.warn(
@@ -199,9 +211,10 @@ class ProxySVAR(ImpulsoBaseModel):
 
         resid = reduced_form_residuals(posterior, data, n_lags)  # (C, D, T_eff, n)
 
-        # Inner join on dates: months missing from the instrument are dropped.
+        # Inner join on dates: months missing from the instrument (absent or
+        # NaN, the usual coding for non-event months) are dropped.
         eff_index = data.index[n_lags:]
-        common = eff_index.intersection(self.instrument.index)
+        common = eff_index.intersection(self.instrument.dropna().index)
         n_vars = resid.shape[-1]
         if len(common) == 0:
             raise ValueError(

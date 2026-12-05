@@ -118,10 +118,9 @@ class StochasticVolatility(ImpulsoBaseModel):
 
         For each `i` in `0..n_vars-1`: per-variable priors are seeded
         from `data[:, i]` (typically VAR OLS residuals), then a log-vol
-        path `h_i,t` is registered via the configured dynamics. The
-        per-variable log-vol *level* comes from the dynamics' own intercept
-        when available (AR(1)'s `alpha`), else from an outer `mu_i`
-        (random-walk has no intrinsic level). The shared mixing factor
+        path `h_i,t` is registered via the configured dynamics, whose own
+        parameters (random-walk `h0`, AR(1) `alpha`) carry the per-variable
+        log-vol level. The shared mixing factor
         `R_chol` (a unit-diagonal lower-triangular `n_vars x n_vars`
         matrix) is registered once via the manual LKJ workaround. Note:
         pinning the diagonal of a Cholesky factor to 1 does **not** make
@@ -164,18 +163,7 @@ class StochasticVolatility(ImpulsoBaseModel):
             prefix = f"v{i}_"
             prior_params_i = self.resolved_prior.build_priors(data[:, i])
             sigma_eta_i = pm.HalfNormal(f"{prefix}sigma_eta", sigma=prior_params_i["sigma_eta_scale"])
-            h_i = dynamics.build_latent_path(prior_params_i, T, sigma_eta_i, name_prefix=prefix)
-            if dynamics.has_explicit_level:
-                # AR(1)'s alpha already carries the log-vol level.
-                h_paths.append(h_i)
-            else:
-                # RW has no intrinsic level; introduce per-variable mu_i.
-                mu_i = pm.Normal(
-                    f"{prefix}mu",
-                    mu=prior_params_i["mu_mu"],
-                    sigma=prior_params_i["mu_sigma"],
-                )
-                h_paths.append(h_i + mu_i)
+            h_paths.append(dynamics.build_latent_path(prior_params_i, T, sigma_eta_i, name_prefix=prefix))
 
         # h: (T, n_vars) — stacked per-variable log-vol levels.
         h = pt.stack(h_paths, axis=1)
@@ -201,13 +189,7 @@ class StochasticVolatility(ImpulsoBaseModel):
         # L_t = diag(exp(h_t / 2)) @ R_chol for each t.
         # Broadcasting: L[t, i, j] = sigma_t[t, i] * R_chol[i, j].
         sigma_t = pt.exp(h / 2)  # (T, n_vars)
-        L = sigma_t[:, :, None] * R_chol[None, :, :]  # (T, n_vars, n_vars)
-        # NOTE: SVDynamics.forecast_log_vol reads bare posterior keys ("h",
-        # "sigma_eta", "phi", "alpha"). After build_pymc_latent fits, the
-        # posterior has prefixed names (v0_h, v0_sigma_eta, ...). Task 6's
-        # forecast_cholesky_path must build a per-variable slice posterior
-        # with renamed keys before calling forecast_log_vol.
-        return L
+        return sigma_t[:, :, None] * R_chol[None, :, :]  # (T, n_vars, n_vars)
 
     @staticmethod
     def _clark_reconstruct(h: np.ndarray, R_chol: np.ndarray) -> np.ndarray:
@@ -288,14 +270,6 @@ class StochasticVolatility(ImpulsoBaseModel):
         hyperparameters directly from the full posterior.  The correlation
         Cholesky ``R_chol`` is held constant (Clark-style assumption).
 
-        The extrapolation reproduces the *same* composition
-        ``build_pymc_latent`` used in sample: when the dynamics carries no
-        intrinsic level (``has_explicit_level`` is False, i.e. random walk)
-        the per-variable level ``v{i}_mu`` is added back on, because
-        ``forecast_log_vol`` only extrapolates the level-free ``v{i}_h``.
-        Omitting it scales every forecast standard deviation by
-        ``exp(-mu_i / 2)`` while leaving the in-sample fit untouched.
-
         Args:
             posterior: Dataset with per-variable log-vol paths (`h`)
                 and `R_chol`.
@@ -305,7 +279,18 @@ class StochasticVolatility(ImpulsoBaseModel):
 
         Returns:
             `(chains, draws, steps, n_vars, n_vars)`.
+
+        Raises:
+            ValueError: If the posterior has an outer per-variable level
+                `v{i}_mu` (fitted by an older Impulso version), which
+                `v{i}_h` excludes, so the forecast would drop it.
         """
+        stale = [f"v{i}_mu" for i in range(posterior["h"].shape[-1]) if f"v{i}_mu" in posterior]
+        if stale:
+            raise ValueError(
+                f"Posterior contains {stale}, an outer log-vol level from an older Impulso "
+                "version that this forecast would silently drop. Refit the model."
+            )
         dynamics = self.resolved_dynamics
 
         h = posterior["h"].values  # (C, D, T, n_vars)
@@ -314,13 +299,5 @@ class StochasticVolatility(ImpulsoBaseModel):
 
         h_forecast = np.zeros((n_chains, n_draws, steps, n_vars))
         for i in range(n_vars):
-            prefix = f"v{i}_"
-            h_i = dynamics.forecast_log_vol(posterior, steps, rng, name_prefix=prefix)
-            if not dynamics.has_explicit_level:
-                # `build_pymc_latent` composed the in-sample path as
-                # `v{i}_h + v{i}_mu`, but `forecast_log_vol` extrapolates
-                # `v{i}_h` alone. Re-apply the level, or the forecast bands
-                # come out at exp(-mu_i / 2) times the in-sample ones.
-                h_i = h_i + posterior[f"{prefix}mu"].values[..., None]
-            h_forecast[:, :, :, i] = h_i
+            h_forecast[:, :, :, i] = dynamics.forecast_log_vol(posterior, steps, rng, name_prefix=f"v{i}_")
         return self._clark_reconstruct(h_forecast, R_chol)

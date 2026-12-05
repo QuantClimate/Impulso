@@ -4,13 +4,11 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import xarray as xr
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, model_validator
 
 from impulso._base import ImpulsoModel
-from impulso._linalg import lag_matrices
-from impulso._ma import compute_ma_phi
-from impulso._posterior import COEFFICIENTS, coefficient_draws
 from impulso.identification._shared import pad_shock_coords
+from impulso.identification.zero_sign import ZeroSignRestriction
 
 if TYPE_CHECKING:
     from impulso.data import VARData
@@ -19,12 +17,20 @@ if TYPE_CHECKING:
 class SignRestriction(ImpulsoModel):
     """Sign restriction identification scheme.
 
-    Uses random rotation matrices to find structural impact matrices
-    satisfying sign restrictions on impulse responses.
+    Draws rotations `Q` uniformly (Haar) over the orthogonal group and keeps
+    the first candidate `P = L Q` whose impulse responses satisfy the sign
+    restrictions at horizons `0..restriction_horizon`. This is the sign-only
+    case of `ZeroSignRestriction`, which does the sampling.
+
+    Shock names are taken from the restriction dicts, in order of first
+    appearance across all variables; any remaining columns are labelled
+    `unidentified_1`, ....
 
     Attributes:
         restrictions: Dict mapping variable -> {shock_name: "+" or "-"}.
         n_rotations: Number of candidate rotations per draw.
+        restriction_horizon: Sign restrictions are imposed at horizons
+            `0..restriction_horizon`.
         random_seed: Seed for reproducibility.
     """
 
@@ -54,6 +60,26 @@ class SignRestriction(ImpulsoModel):
         """
         return dict(self._last_diagnostics)
 
+    @model_validator(mode="after")
+    def _validate_restrictions(self) -> "SignRestriction":
+        """Reject malformed restrictions (e.g. a sign token other than `"+"`/`"-"`) at construction."""
+        self._zero_sign()
+        return self
+
+    def _shock_names(self) -> list[str]:
+        """Restricted shocks in order of first appearance across all variables."""
+        return list(dict.fromkeys(s for signed in self.restrictions.values() for s in signed))
+
+    def _zero_sign(self) -> ZeroSignRestriction:
+        """The equivalent `ZeroSignRestriction` with no zero restrictions."""
+        return ZeroSignRestriction(
+            shock_names=self._shock_names(),
+            sign_restrictions=self.restrictions,
+            restriction_horizon=self.restriction_horizon,
+            n_rotations=self.n_rotations,
+            random_seed=self.random_seed,
+        )
+
     def identify(
         self,
         L: np.ndarray,
@@ -76,119 +102,25 @@ class SignRestriction(ImpulsoModel):
 
         Returns:
             Structural shock matrix, shape (chains, draws, n_vars, n_vars).
-            Per-draw fallback to the supplied `L` for draws where no
-            rotation satisfies the restrictions. The acceptance rate is
-            available as `last_diagnostics["sign_restriction_acceptance_rate"]`
-            and on the matching `IdentifiedVAR.shock_matrix()` attr.
+            Draws where no rotation satisfies the restrictions within
+            `n_rotations` attempts are NaN (with a warning) rather than
+            falling back to `L`, which would mix unrestricted draws into
+            sign-identified results. The acceptance rate is available as
+            `last_diagnostics["sign_restriction_acceptance_rate"]` and on the
+            matching `IdentifiedVAR.shock_matrix()` attr.
+
+        Raises:
+            ValueError: If a restriction names an unknown variable, more
+                shocks are restricted than there are variables, or
+                `restriction_horizon > 0` without a posterior carrying `B`.
         """
-        del data, n_lags  # unused
-        from scipy.stats import special_ortho_group
-
-        n_chains, n_draws, n_vars, _ = L.shape
-        rng = np.random.default_rng(self.random_seed)
-
-        shock_names = list(next(iter(self.restrictions.values())).keys())
-
-        # Multi-horizon path needs B — fail clearly if posterior wasn't provided.
-        B_all: np.ndarray | None = None
-        n_lags = 0
-        if self.restriction_horizon > 0:
-            if posterior is None or COEFFICIENTS not in posterior:
-                raise ValueError(
-                    "restriction_horizon > 0 requires the full posterior with 'B' "
-                    "(VAR coefficients). Pass the fit's posterior group as an xarray.Dataset "
-                    "to identify() — FittedVAR.set_identification_strategy(...) does this for you."
-                )
-            B_all = coefficient_draws(posterior)
-            n_lags = B_all.shape[-1] // n_vars
-
-        P = np.full((n_chains, n_draws, n_vars, n_vars), np.nan)
-        accepted_count = 0
-        total_count = n_chains * n_draws
-        for c in range(n_chains):
-            for d in range(n_draws):
-                chol = L[c, d]
-                found = False
-                B_draw = B_all[c, d] if B_all is not None else None
-                for _ in range(self.n_rotations):
-                    Q = special_ortho_group.rvs(n_vars, random_state=rng)
-                    candidate = chol @ Q
-                    if self.restriction_horizon == 0:
-                        ok = self._check_restrictions(candidate, var_names, shock_names)
-                    else:
-                        ok = self._check_restrictions_at_horizons(candidate, B_draw, var_names, shock_names, n_lags)
-                    if ok:
-                        P[c, d] = candidate
-                        found = True
-                        accepted_count += 1
-                        break
-                if not found:
-                    P[c, d] = chol  # Fallback to the unrotated factor.
-
-        fallback_count = total_count - accepted_count
-        if fallback_count > 0:
-            import warnings
-
-            warnings.warn(
-                f"Sign restrictions not satisfied for {fallback_count}/{total_count} draws "
-                f"({fallback_count / total_count:.1%}). Those draws fell back to L (Cholesky).",
-                stacklevel=2,
-            )
-
-        # Stash the acceptance rate in the diagnostics scratchpad — the
-        # pipeline reads `last_diagnostics` back to attach to the attrs.
-        self._last_diagnostics = {"sign_restriction_acceptance_rate": accepted_count / total_count}
+        scheme = self._zero_sign()
+        P = scheme.identify(L, var_names, posterior=posterior, data=data, n_lags=n_lags)
+        self._last_diagnostics = {
+            "sign_restriction_acceptance_rate": scheme.last_diagnostics["zero_sign_acceptance_rate"]
+        }
         return P
 
     def shock_coords(self, n_vars: int) -> list[str]:
         """Sign-restriction shock labels: named shocks first, then padding."""
-        shock_names = list(next(iter(self.restrictions.values())).keys())
-        return pad_shock_coords(shock_names, n_vars)
-
-    def _check_restrictions_at_horizons(
-        self,
-        candidate: np.ndarray,
-        B_draw: np.ndarray,
-        var_names: list[str],
-        shock_names: list[str],
-        n_lags: int,
-    ) -> bool:
-        """Check sign restrictions at all horizons 0..restriction_horizon.
-
-        Args:
-            candidate: Candidate structural impact matrix (n_vars, n_vars).
-            B_draw: VAR coefficient matrix (n_vars, n_vars * n_lags) for this draw.
-            var_names: Variable names.
-            shock_names: Shock names from restrictions.
-            n_lags: Number of lags in the VAR.
-
-        Returns:
-            True if all restrictions satisfied at all horizons.
-        """
-        # Always check impact (h=0)
-        if not self._check_restrictions(candidate, var_names, shock_names):
-            return False
-
-        A = lag_matrices(B_draw, n_lags)
-        Phi = compute_ma_phi(A, self.restriction_horizon)  # (H+1, n, n)
-
-        # Phi[0] (= I) handles the impact check above; iterate h=1..H here.
-        for h in range(1, self.restriction_horizon + 1):
-            irf_h = Phi[h] @ candidate
-            if not self._check_restrictions(irf_h, var_names, shock_names):
-                return False
-
-        return True
-
-    def _check_restrictions(self, candidate: np.ndarray, var_names: list[str], shock_names: list[str]) -> bool:
-        """Check if a candidate matrix satisfies all sign restrictions."""
-        for var_name, shocks in self.restrictions.items():
-            var_idx = var_names.index(var_name)
-            for shock_name, sign in shocks.items():
-                shock_idx = shock_names.index(shock_name)
-                val = candidate[var_idx, shock_idx]
-                if sign == "+" and val < 0:
-                    return False
-                if sign == "-" and val > 0:
-                    return False
-        return True
+        return pad_shock_coords(self._shock_names(), n_vars)
