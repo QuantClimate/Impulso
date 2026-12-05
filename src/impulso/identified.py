@@ -105,7 +105,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
         This is the single pathway from the volatility process and
         identification scheme to a labelled structural shock matrix.
         IRF, FEVD, and historical decomposition all compute through it.
-        Results are memoised per *at* value on this instance so that all
+        Results are memoised per resolved time slice on this instance so that all
         quantities from one ``IdentifiedVAR`` share the same structural
         draws (deterministic per object, even under ``SignRestriction``).
 
@@ -120,8 +120,12 @@ class IdentifiedVAR(ImpulsoBaseModel):
         Raises:
             ValueError: If ``at="all"`` under constant volatility.
         """
-        # Check memoisation cache.
-        cache_attr = f"_shock_matrix_cache_{at!r}"
+        # Memoise on the resolved slice, not the spelling: under constant
+        # volatility every non-"all" `at` is the same factor, so `None`,
+        # "last" and `0` must share one rotation draw.
+        t = None if at == "all" else self._resolve_at(at)
+        key = "all" if at == "all" else (t if self.volatility.is_time_varying else None)
+        cache_attr = f"_shock_matrix_cache_{key!r}"
         cached = getattr(self, cache_attr, None)
         if cached is not None:
             return cached
@@ -151,7 +155,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
                 name="structural_shock_matrix",
             )
         else:
-            t = self._resolve_at(at)
             L = self.volatility.cholesky_at(posterior, t=t)
             P = self.scheme.identify(L, self.var_names, posterior=posterior, data=self.data, n_lags=self.n_lags)
             result = xr.DataArray(
@@ -201,6 +204,28 @@ class IdentifiedVAR(ImpulsoBaseModel):
             f"Invalid at= value: {at!r}. Expected int, 'last', or None. "
             "('all' must be handled by the caller before reaching _resolve_at.)"
         )
+
+    def _require_fixed_rotation_per_t(self, method: str) -> None:
+        """Refuse per-period identification for rotation-sampling schemes.
+
+        `_identify_per_t` calls `identify()` once per period, and schemes
+        flagged `_samples_rotations` (e.g. `SignRestriction`) draw a fresh
+        rotation on each call, so shock `j` at `t` and `t + 1` would come
+        from unrelated rotations and a per-shock split would be meaningless.
+
+        Args:
+            method: Public method name, for the error message.
+
+        Raises:
+            ValueError: Under time-varying volatility with a rotation-sampling scheme.
+        """
+        if self.volatility.is_time_varying and getattr(self.scheme, "_samples_rotations", False):
+            raise ValueError(
+                f"{method} under time-varying volatility is not supported for rotation-sampling "
+                f"schemes ({type(self.scheme).__name__}): rotations are re-sampled per period, so "
+                "no single structural coordinate system spans the sample. Use a rotation-free "
+                "scheme (Cholesky, ProxySVAR), or constant volatility."
+            )
 
     def _identify_per_t(self, L_path: np.ndarray, posterior: xr.Dataset) -> np.ndarray:
         """Apply `self.scheme.identify` per time slice.
@@ -478,6 +503,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
 
         use_per_t = self.volatility.is_time_varying and at in (None, "all")
         if use_per_t:
+            self._require_fixed_rotation_per_t("historical_decomposition")
             P = self.shock_matrix(at="all").values  # (C, D, T_eff, n, n)
             P_inv = np.linalg.inv(P)
             structural_resid = np.einsum("cdtij,cdtj->cdti", P_inv, resid)
