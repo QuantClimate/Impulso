@@ -62,7 +62,7 @@ def _nu_draws(posterior: "xr.Dataset") -> np.ndarray:
             "both fixed and inferred parameterisations; a hand-built "
             "posterior must supply it as a (chain, draw) variable."
         )
-    return np.asarray(posterior["nu"].values, dtype=float)
+    return np.asarray(posterior["nu"].transpose("chain", "draw", ..., missing_dims="ignore").values, dtype=float)
 
 
 class Gaussian(ImpulsoModel):

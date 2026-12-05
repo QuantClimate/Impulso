@@ -11,9 +11,8 @@ from impulso._base import ImpulsoBaseModel
 from impulso._linalg import lag_matrices, sigma_from_cholesky
 from impulso._ma import compute_ma_phi
 from impulso._posterior import (
-    COEFFICIENTS,
-    EXOG_COEFFICIENTS,
     coefficient_draws,
+    exog_coefficient_draws,
     has_exog_block,
     intercept_draws,
     posterior_dataset,
@@ -600,11 +599,6 @@ class FittedVAR(ImpulsoBaseModel):
         and needs neither an `IdentificationScheme` nor an `at=` time slice
         (`B` and `B_exog` are time-invariant under every volatility process).
 
-        Draws are read from the posterior as `(chain, draw, var, coeff)` and
-        `(chain, draw, var, exog)`. Hand-built posteriors that use those
-        dimension names are realigned automatically; posteriors without them
-        are trusted positionally in that order.
-
         Args:
             horizon: Highest horizon to compute. The result spans horizon
                 `0` through `horizon` inclusive. Must be non-negative.
@@ -638,17 +632,8 @@ class FittedVAR(ImpulsoBaseModel):
                 "(VARData(..., exog=...)) using an estimator that supports them."
             )
 
-        B_da = posterior[COEFFICIENTS]
-        B_exog_da = posterior[EXOG_COEFFICIENTS]
-        # Hand-built posteriors may order dims arbitrarily. Realign by name
-        # when the canonical labels are present; otherwise trust the
-        # positional (chain, draw, var, coeff/exog) convention.
-        if set(B_da.dims) == {"chain", "draw", "var", "coeff"}:
-            B_da = B_da.transpose("chain", "draw", "var", "coeff")
-        if set(B_exog_da.dims) == {"chain", "draw", "var", "exog"}:
-            B_exog_da = B_exog_da.transpose("chain", "draw", "var", "exog")
-        B_draws = B_da.values  # (C, D, n, n*p)
-        B_exog_draws = B_exog_da.values  # (C, D, n, k)
+        B_draws = coefficient_draws(posterior)  # (C, D, n, n*p)
+        B_exog_draws = exog_coefficient_draws(posterior)  # (C, D, n, k)
 
         n_exog = B_exog_draws.shape[-1]
         exog_names = self.data.exog_names or [f"exog_{i}" for i in range(n_exog)]

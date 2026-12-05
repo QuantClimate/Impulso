@@ -293,7 +293,7 @@ class LongRunRestriction(ImpulsoModel):
             )
         n_vars = L.shape[-1]
         if n_lags is None:
-            n_lags = posterior[COEFFICIENTS].shape[-1] // n_vars
+            n_lags = coefficient_draws(posterior).shape[-1] // n_vars
 
         perm = self._permutation(var_names)
         inv = np.argsort(perm)
@@ -430,9 +430,9 @@ class LongRunRestriction(ImpulsoModel):
             A large condition number means `C(1)` is barely defined; a
             spectral radius above one means the long-run sum diverges.
         """
-        n_vars = posterior[COEFFICIENTS].shape[-2]
+        n_vars = coefficient_draws(posterior).shape[-2]
         if n_lags is None:
-            n_lags = posterior[COEFFICIENTS].shape[-1] // n_vars
+            n_lags = coefficient_draws(posterior).shape[-1] // n_vars
         A = lag_matrices(coefficient_draws(posterior), n_lags)
         M = np.eye(n_vars) - np.sum(A, axis=0)
         return {

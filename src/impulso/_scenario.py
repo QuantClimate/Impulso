@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from impulso._posterior import (
-    EXOG_COEFFICIENTS,
     coefficient_draws,
     exog_coefficient_draws,
     has_exog_block,
@@ -335,7 +334,7 @@ def resolve_exog_future(
     if not consumed:
         raise ValueError("exog_future provided but the posterior carries no B_exog.")
     exog_arr = np.asarray(exog_future, dtype=float)
-    n_exog = posterior[EXOG_COEFFICIENTS].shape[-1]
+    n_exog = exog_coefficient_draws(posterior).shape[-1]
     if exog_arr.shape != (steps, n_exog):
         raise ValueError(f"exog_future must have shape ({steps}, {n_exog}), got {exog_arr.shape}.")
     return exog_arr
