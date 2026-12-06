@@ -151,13 +151,23 @@ button:focus-visible {
 }
 
 /* Tighter list spacing. shibuya puts a .5em top and bottom margin on every
-   list item and a .85rem margin on the paragraph that docutils wraps around
-   each item of a compact (`.simple`) list; the two margins collapse to a
-   ~14px gap between items, on top of the 1.75 line height. These rules cut
-   the item margin to .2em, drop the paragraph margin, and shrink the margin
-   around a nested list to match. Lists whose items hold several paragraphs
-   keep the theme's paragraph spacing inside each item. */
-.yue li {
+   list item, and docutils wraps each item's text in a paragraph that
+   shibuya also gives a margin: .85rem in a list docutils marks `.simple`
+   (every item one paragraph, plus an optional nested list), 1rem top and
+   1.25rem bottom in any other list. Adjacent margins collapse, so at the
+   default 16px font size items sat 13.6px apart in a `.simple` list and
+   20px apart in any other, on top of the 1.75 line height (1.75 times the
+   font size). The rules below give list items and nested lists a .2em
+   margin, take the margin off the paragraph in a `.simple` list, and take
+   the outer margin off the first and last block in any item, so items sit
+   3.2px apart in every list. Paragraphs inside a multi-paragraph item keep
+   the theme's spacing between them. Each selector matches the theme's
+   specificity or exceeds it, and this file loads after the theme. */
+.yue li,
+.yue ul ul,
+.yue ul ol,
+.yue ol ul,
+.yue ol ol {
     margin-top: .2em;
     margin-bottom: .2em;
 }
@@ -168,10 +178,10 @@ button:focus-visible {
     margin-bottom: 0;
 }
 
-.yue ul ul,
-.yue ul ol,
-.yue ol ul,
-.yue ol ol {
-    margin-top: .2em;
-    margin-bottom: .2em;
+.yue li > :first-child {
+    margin-top: 0;
+}
+
+.yue li > :last-child {
+    margin-bottom: 0;
 }
