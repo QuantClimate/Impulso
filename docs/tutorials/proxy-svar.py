@@ -277,7 +277,7 @@ else:
 
 fitted = VAR(lags=12, prior="minnesota").fit(data, sampler=sampler)
 
-summ = az.summary(fitted.idata, var_names=["B"], kind="diagnostics")
+summ = az.summary(fitted.idata, var_names=["B"], kind="diagnostics", round_to="none")
 print(
     f"B coefficients: min ESS = {summ['ess_bulk'].min():.0f}, "
     f"median ESS = {summ['ess_bulk'].median():.0f}, "
@@ -491,7 +491,7 @@ else:
 
 fitted_sv = VAR(lags=12, volatility="sv").fit(data_sv, sampler=sv_sampler)
 
-summ_sv = az.summary(fitted_sv.idata, var_names=["B"], kind="diagnostics")
+summ_sv = az.summary(fitted_sv.idata, var_names=["B"], kind="diagnostics", round_to="none")
 print(
     f"B coefficients: min ESS = {summ_sv['ess_bulk'].min():.0f}, "
     f"max r_hat = {summ_sv['r_hat'].max():.3f}, "

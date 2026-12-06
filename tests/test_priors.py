@@ -186,6 +186,32 @@ class TestMinnesotaPriorCrossLagScaling:
         assert rescaled[0, 0] == pytest.approx(base[0, 0])
 
 
+class TestMinnesotaBSigmaValues:
+    """`B_sigma` pinned to hand-computed numbers: tightness * lag decay * cross shrinkage.
+
+    Unit `sigma` keeps the cross-lag ratio at 1 so lag decay and cross shrinkage
+    are checked in isolation. Columns are lag-major: `[y1_l1, y2_l1, y1_l2, ...]`.
+    """
+
+    @pytest.mark.parametrize(
+        ("decay", "expected"),
+        [
+            (
+                "harmonic",  # lag decay 1, 1/2, 1/3
+                [[0.1, 0.05, 0.05, 0.025, 0.1 / 3, 0.05 / 3], [0.05, 0.1, 0.025, 0.05, 0.05 / 3, 0.1 / 3]],
+            ),
+            (
+                "geometric",  # lag decay 1, 1/4, 1/9
+                [[0.1, 0.05, 0.025, 0.0125, 0.1 / 9, 0.05 / 9], [0.05, 0.1, 0.0125, 0.025, 0.05 / 9, 0.1 / 9]],
+            ),
+        ],
+    )
+    def test_lag_decay_and_cross_shrinkage(self, decay, expected):
+        prior = MinnesotaPrior(tightness=0.1, decay=decay, cross_shrinkage=0.5)
+        B_sigma = prior.build_priors(n_vars=2, n_lags=3, sigma=np.ones(2))["B_sigma"]
+        np.testing.assert_allclose(B_sigma, expected)
+
+
 class TestMinnesotaPriorRejectsDegenerateSigma:
     """`build_priors` validates a directly supplied `sigma`: a zero,
     negative, or non-finite entry would blow up the cross-lag ratio it feeds --

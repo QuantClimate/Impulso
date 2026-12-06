@@ -144,17 +144,17 @@ fitted
 # %% [markdown]
 # ## Inspect the posterior
 #
-# `fitted.idata` stores the posterior as an ArviZ `InferenceData` object. `az.summary()`
-# reports the posterior mean, standard deviation, and **highest density interval** (HDI, the
-# narrowest range holding 94% of the posterior mass) for the 9 lag coefficients in `B` and
-# the 3 intercepts in `intercept`.
+# `fitted.idata` stores the posterior in an InferenceData-schema container (an
+# `xarray.DataTree`). `az.summary()` reports the posterior mean, standard deviation, and 89%
+# **equal-tailed credible interval** (the range between the 5.5th and 94.5th posterior
+# percentiles) for the 9 lag coefficients in `B` and the 3 intercepts in `intercept`.
 
 # %%
 az.summary(fitted.idata, var_names=["B", "intercept"])
 
 # %% [markdown]
 # Posterior means for `B` should lie close to `A_true`, with GDP growth's own lag near 0.6
-# and its coefficient on the lagged interest rate near −0.1; 94% HDIs covering the true
+# and its coefficient on the lagged interest rate near −0.1; 89% intervals covering the true
 # entries confirm sound parameter recovery. Because the DGP has no constant term, the three
 # intercepts should sit near 0.
 #

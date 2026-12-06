@@ -1,6 +1,6 @@
 """Prior specifications for univariate stochastic volatility models."""
 
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
 from pydantic import Field
@@ -26,6 +26,7 @@ class SVDefaultPrior(ImpulsoModel):
     random-walk log-volatility, plus AR(1) variants (Kim-Shephard-Chib 1998).
 
     Attributes:
+        name: Type tag (always `"default"`), so a dumped prior reloads as this type.
         mu_scale: Scale multiplier for the prior SD on the level mu.
             Prior SD = max(mu_scale * sample_std, 1e-6). The floor
             guarantees a valid (strictly positive, finite) PyMC prior
@@ -38,6 +39,7 @@ class SVDefaultPrior(ImpulsoModel):
         alpha_scale: Prior SD on alpha (AR(1) level, AR(1) only).
     """
 
+    name: Literal["default"] = "default"
     mu_scale: float = Field(10.0, gt=0)
     h0_scale: float = Field(1.0, gt=0)
     sigma_eta_scale: float = Field(0.2, gt=0)

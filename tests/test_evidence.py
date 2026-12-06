@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from pydantic import ValidationError
-from scipy.special import multigammaln  # ty: ignore[unresolved-import]
+from scipy.special import multigammaln  # ty: ignore[missing-module-member]
 from scipy.stats import multivariate_t as mvt
 
 from impulso import ConjugateVAR, NIWPrior, PandemicBreak, VARData, compare_evidence

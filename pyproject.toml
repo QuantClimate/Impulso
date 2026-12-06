@@ -115,7 +115,8 @@ python-version = "3.11"
 [tool.ty.rules]
 # ArviZ InferenceData and PyMC distributions use dynamic attributes
 # (__getattr__, symbolic ops) that static analysis cannot resolve.
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
 not-subscriptable = "ignore"
 # ArviZ 1 re-exports its public functions through a lazy module-level
 # __getattr__, so even names that always exist look conditional to ty.

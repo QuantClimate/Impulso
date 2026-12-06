@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import multigammaln  # ty: ignore[unresolved-import]
+from scipy.special import multigammaln  # ty: ignore[missing-module-member]
 from scipy.stats import invwishart
 
 # Diffuse prior variance on the intercept (GLP ``set_priors`` default ``Vc = 10e6``).

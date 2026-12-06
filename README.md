@@ -31,7 +31,7 @@ VARData → VAR.fit() → FittedVAR → .set_identification_strategy() → Ident
 
 ### Key Features
 
-- **Full Bayesian inference** via PyMC (NUTS sampling, automatic diagnostics)
+- **Full Bayesian inference** via PyMC's No-U-Turn Sampler (NUTS), with automatic diagnostics
 - **Minnesota priors** for regularization in high-dimensional VARs, with cross-lag scaling by relative variable scale (ADR-0015) and a per-variable prior mean on each own first lag (`own_lag_mean`) on both `MinnesotaPrior` and the conjugate `NIWPrior`
 - **Per-variable innovation priors**: Override the innovation scale prior for individual variables
 - **Flexible identification schemes**: Recursive (Cholesky), sign restrictions

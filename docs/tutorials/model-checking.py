@@ -204,7 +204,14 @@ spec = VAR(lags=3, prior="minnesota")
 
 # %% mystnb={"image": {"alt": "Prior predictive check for the funds rate: 50 prior draws form a wide band that comfortably contains the observed density."}}
 prior = spec.prior_predictive(data, draws=500, random_seed=0)
-axes = az.plot_ppc(prior, group="prior", num_pp_samples=50, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(
+    prior,
+    group="prior_predictive",
+    num_samples=50,
+    coords={"var": ["rate"]},
+    visuals={"observed_dist": {}},  # ArviZ omits the observed overlay on prior checks by default
+)
+_ = plt.xlim(-250, 250)  # a few HalfCauchy-scale draws reach the tens of thousands
 
 # %% [markdown]
 # The 50 prior draws for `rate` enclose the observed distribution without sprawling across
@@ -301,7 +308,7 @@ print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 # Rather than inspect all 54 rows by hand, we filter for violations:
 
 # %%
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
 flagged.sort_values("r_hat", ascending=False).head(8)
@@ -314,7 +321,7 @@ flagged.sort_values("r_hat", ascending=False).head(8)
 # drift slowly across iterations:
 
 # %% mystnb={"image": {"alt": "Trace plots for two prices-equation coefficients: chains disagree on location and wander slowly, the visual signature of poor mixing."}}
-az.plot_trace(
+az.plot_trace_dist(
     fitted.idata,
     var_names=["B"],
     coords={"var": ["prices"], "coeff": ["L1.prices", "L2.prices"]},
@@ -370,7 +377,7 @@ else:
 
 fitted = spec.fit(data, sampler=sampler)
 
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
@@ -382,10 +389,10 @@ print(
 # In the full render every diagnostic clears: zero divergences, $\widehat{R} = 1.00$ across all
 # 54 rows, and minimum bulk ESS in the thousands. A **rank plot** ({cite:t}`vehtari2021`)
 # verifies mixing on the two worst-performing coefficients from the default fit. When chains mix
-# well, ranking all pooled draws distributes each chain uniformly across ranks, producing flat
-# histograms:
+# well, ranking all pooled draws distributes each chain uniformly across ranks, so each chain's
+# Δ-ECDF line (its rank ECDF minus the uniform CDF) stays near zero, inside the shaded band:
 
-# %% mystnb={"image": {"alt": "Rank plots for the previously worst coefficients: near-uniform histograms across chains confirm the low-rank mass matrix fixed the mixing."}}
+# %% mystnb={"image": {"alt": "Rank Δ-ECDF plots for the previously worst coefficients: every chain's line stays near zero inside the shaded confidence band, confirming the low-rank mass matrix fixed the mixing."}}
 az.plot_rank(
     fitted.idata,
     var_names=["B"],
@@ -407,11 +414,11 @@ az.plot_rank(
 # the fitted model reproduces the data. A **posterior predictive check** simulates replicated
 # datasets from the posterior and compares them with the observed series
 # ({cite:t}`gelmanMengStern1996`). Each replicate predicts one month ahead from observed lags,
-# matching the conditional likelihood of the VAR and the format `az.plot_ppc` expects:
+# matching the conditional likelihood of the VAR and the format `az.plot_ppc_dist` expects:
 
 # %% mystnb={"image": {"alt": "Posterior predictive check for the funds rate: replicate densities track the observed density closely."}}
 ppc = fitted.posterior_predictive(seed=0)
-axes = az.plot_ppc(ppc, num_pp_samples=100, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(ppc, num_samples=100, coords={"var": ["rate"]})
 
 # %% [markdown]
 # The 100 posterior predictive densities closely track the observed `rate` distribution,
@@ -464,9 +471,9 @@ _ = plotting.serif_title("Posterior predictive check, one-step-ahead", axes[0])
 # | When | Question | Tool |
 # | --- | --- | --- |
 # | Before specifying | Levels or differences? Shared trends? | `adf_test`, `kpss_test`, `integration_order`, `johansen_test` |
-# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc(group="prior")` |
-# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace`, `az.plot_rank`, `az.plot_energy` |
-# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc`, quantile coverage |
+# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc_dist(group="prior_predictive")` |
+# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace_dist`, `az.plot_rank`, `az.plot_energy` |
+# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc_dist`, quantile coverage |
 #
 # No diagnostic proves a model right, yet each catches a distinct failure quickly. Run all four
 # checks before forecasting, identifying structural shocks, or reporting results.

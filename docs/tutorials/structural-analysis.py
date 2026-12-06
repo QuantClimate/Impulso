@@ -278,10 +278,14 @@ fig = fevd.plot()
 # disturbance continues to move the series after the day it strikes, and the baseline plus all
 # four contributions sum exactly to the observed series. This decomposition attributes specific
 # weather episodes, such as a cold snap or a calm week, to the shocks that caused them.
+#
+# Six years of daily bars would be far narrower than a pixel, so we pass `start` and `end`
+# to look at one such cold snap: late January to early March 2021. The window only
+# slices the output; contributions are still propagated from the start of the sample.
 
-# %% mystnb={"image": {"alt": "Historical decomposition: stacked per-shock contributions with the posterior median total deviation overlaid; each variable's own shock dominates its history."}}
-hd = identified.historical_decomposition()
-hd.plot()
+# %% mystnb={"image": {"alt": "Historical decomposition for late January to early March 2021: stacked per-shock contributions with the posterior median total deviation overlaid; the mid-February cold snap is booked almost entirely to temperature's own shock."}}
+hd = identified.historical_decomposition(start=pd.Timestamp("2021-01-25"), end=pd.Timestamp("2021-03-07"))
+fig = hd.plot()
 
 # %% [markdown]
 # Each panel stacks the posterior median contribution of each structural shock as bars, with the
@@ -293,11 +297,12 @@ hd.plot()
 #
 # The attribution mirrors the FEVD. Own-shock bars dominate every panel: pressure is almost
 # purely self-driven, wind carries a recurring pressure contribution from shifting gradients,
-# temperature stays largely self-driven through surface heat storage, and humidity blends
-# pressure and temperature contributions from frontal passages and the Clausius–Clapeyron
-# effect. Lag propagation spreads each synoptic event across the 2–5 days after arrival; reading
-# vertically across all four panels on one date traces a weather system down the causal chain
-# from pressure to humidity.
+# temperature stays largely self-driven through surface heat storage, and humidity is the most
+# mixed, with pressure, wind, and temperature each contributing a few percentage points.
+#
+# The window answers the cold-snap question directly. From 7 February temperature sits about 10°C below normal for a week, and almost all of that deviation is booked to temperature's own shock: the cold arrived as a temperature surprise, not as the downstream effect of a pressure or wind shock, though the pressure contribution adds up to about 2°C of extra cold as a high builds. That high takes pressure from below normal to about 23 hPa above normal on 13 February, again almost entirely its own shock, and while it lasts the pressure contribution pulls wind down by about 2 m/s, largely offset by wind's own shock. Humidity shows the Clausius–Clapeyron effect: the cold temperature shock pushes relative humidity *up* by several points, against a larger negative contribution from humidity's own shock.
+#
+# Because contributions propagate through the lag dynamics, an event keeps contributing for several days after it strikes rather than being booked to a single day, and reading across panels shows it travelling down the causal chain. The high's drying contribution to humidity peaks on 14 February, a day after pressure itself, and is still visible on the 16th and 17th, after pressure has returned to normal.
 #
 # ## Summary
 #

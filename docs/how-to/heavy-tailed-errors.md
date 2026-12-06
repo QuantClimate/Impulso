@@ -98,21 +98,16 @@ Both fits store pointwise log-likelihoods for direct comparison via `az.compare`
 ```python
 import arviz as az
 
-from impulso import VAR, NUTSSampler
+from impulso import VAR
 
-sampler = NUTSSampler(nuts_sampler="pymc")
-gaussian = VAR(lags=4).fit(data, sampler=sampler)
-student = VAR(lags=4, error_dist="student_t").fit(data, sampler=sampler)
+gaussian = VAR(lags=4).fit(data)
+student = VAR(lags=4, error_dist="student_t").fit(data)
 
 az.compare({"gaussian": gaussian.idata, "student_t": student.idata})
 ```
 
-:::{admonition} Sampler backend
-:class: note
-Model comparison requires `nuts_sampler="pymc"`. The nutpie backend ignores `idata_kwargs`,
-omitting the `log_likelihood` group `az.compare` reads. This limitation affects all nutpie fits
-in Impulso.
-:::
+`NUTSSampler` computes the `log_likelihood` group after sampling, so this works
+with either NUTS backend (nutpie or PyMC).
 
 (limitations)=
 ## Limitations

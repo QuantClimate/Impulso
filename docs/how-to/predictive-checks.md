@@ -2,8 +2,8 @@
 
 Predictive checks test whether a model simulates data resembling the observed sample. Impulso
 exposes them at two pipeline stages: `VAR.prior_predictive` before fitting and
-`FittedVAR.posterior_predictive` after. Both return an ArviZ `InferenceData`, so `az.plot_ppc`
-and other ArviZ diagnostics work directly.
+`FittedVAR.posterior_predictive` after. Both return an InferenceData-schema container (an
+`xarray.DataTree`), so `az.plot_ppc_dist` and other ArviZ diagnostics work directly.
 
 ## Checking the prior before you fit
 
@@ -17,11 +17,11 @@ from impulso import VAR
 spec = VAR(lags=4, prior="minnesota")
 prior = spec.prior_predictive(data, draws=500, random_seed=0)
 
-az.plot_ppc(prior, group="prior", num_pp_samples=50)
+az.plot_ppc_dist(prior, group="prior_predictive", num_samples=50, visuals={"observed_dist": {}})
 ```
 
-The returned `InferenceData` holds three groups: `prior` (every latent parameter, including
-`prior["B"]` for the lag coefficients), `prior_predictive` (simulated `obs`), and
+The returned container holds three groups: `prior` (every latent parameter, including
+`prior.prior["B"]` for the lag coefficients), `prior_predictive` (simulated `obs`), and
 `observed_data`.
 
 If the prior band misses the data, the prior conflicts with the likelihood. If it spans orders
@@ -59,7 +59,7 @@ constant-volatility prior uses fixed hyperparameters.
 fitted = spec.fit(data)
 ppc = fitted.posterior_predictive(seed=0)
 
-az.plot_ppc(ppc, num_pp_samples=100)
+az.plot_ppc_dist(ppc, num_samples=100)
 ```
 
 Each replicate is **one-step-ahead conditioned on the observed lags**:
@@ -68,8 +68,8 @@ $$
 y^{rep}_t = c + B x^{obs}_t + B_{exog} z_t + L_t \varepsilon_t, \qquad \varepsilon_t \sim N(0, I)
 $$
 
-This one-step conditional distribution is what `az.plot_ppc` expects. To simulate paths forward
-from initial conditions by iterating predictions, call `fitted.forecast(steps=...)`.
+This one-step conditional distribution is what `az.plot_ppc_dist` expects. To simulate paths
+forward from initial conditions by iterating predictions, call `fitted.forecast(steps=...)`.
 
 Because the volatility process supplies the lower-triangular factor `L_t`, replicate spread
 varies over `t` under `volatility="sv"`.
@@ -107,13 +107,15 @@ Mean mode is deterministic: `seed` has no effect, and repeated calls match exact
 
 ## Attaching the result to the fit
 
-`posterior_predictive` leaves `fitted.idata` untouched and returns a new `InferenceData`. Extend
-`fitted.idata` to keep one object for downstream ArviZ diagnostics:
+`posterior_predictive` leaves `fitted.idata` untouched and returns a new container. Attach it
+to `fitted.idata` to keep one container for downstream ArviZ diagnostics:
 
 ```python
-fitted.idata.extend(ppc)
-az.plot_ppc(fitted.idata)
+fitted.idata.update(ppc)
+az.plot_ppc_dist(fitted.idata)
 ```
+
+`DataTree.update` lets the incoming groups win: if `fitted.idata` already holds a group of the same name (such as `observed_data`), the copy from `ppc` replaces it.
 
 :::{admonition} Memory
 :class: warning
