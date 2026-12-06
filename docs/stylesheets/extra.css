@@ -185,3 +185,72 @@ button:focus-visible {
 .yue li > :last-child {
     margin-bottom: 0;
 }
+
+/* Tighter heading spacing. shibuya's heading margins, at the default 16px
+   font size: h1 32px below; h2 48px above and 24px below; h3 32px above
+   and 12px below; h4 24px above and 8px below. The rules below cut them to
+   h1 18px below; h2 36px above and 12px below; h3 28px above and 8px
+   below; h4 24px above and 4px below. Each margin is in em, so it scales
+   with that heading's own font size (h1 2.25rem, h2 1.5rem, h3 1.25rem,
+   h4 1rem). The theme already zeroes the top margin of whatever follows
+   an h2, h3 or h4, so the bottom margin alone sets the gap under it. Each
+   selector matches the theme's specificity, and this file loads after the
+   theme. */
+.yue h1 {
+    margin-bottom: .5em;
+}
+
+.yue h2 {
+    margin-top: 1.5em;
+    margin-bottom: .5em;
+}
+
+.yue h3 {
+    margin-top: 1.4em;
+    margin-bottom: .4em;
+}
+
+.yue h4 {
+    margin-bottom: .25em;
+}
+
+/* Tighter display-equation spacing. shibuya wraps each display equation in
+   a `.math-wrapper` with a 2rem (32px) top and bottom margin, and MathJax 4
+   gives the equation inside it a further .7em margin and .3em padding.
+   The wrapper scrolls sideways, so the two margins never collapse: the
+   equation sat 48px from the text above and below it. The rules below cut
+   the wrapper margin to 1rem (16px) and remove MathJax's margin, leaving
+   about 21px below the equation and 25px above it (the paragraph's own
+   1.25rem bottom margin wins the collapse above). MathJax adds its style
+   sheet after this file, so the selector outranks MathJax's
+   `mjx-container[display]` rule (specificity 0,1,1) instead of relying on
+   load order. */
+.yue .math-wrapper {
+    margin-top: 1rem;
+    margin-bottom: 1rem;
+}
+
+.yue .math-wrapper mjx-container[display] {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* Equation numbers on the equation's own line. Sphinx writes a numbered
+   equation's number, "(7)" and its permalink, as `span.eqno` before the
+   equation and floats it right in its basic theme stylesheet, which
+   shibuya does not load. Unstyled, the number took a line of its own
+   above the equation. The rules below pin it to the right edge, centred
+   vertically on the equation, and pad both sides of a numbered equation by
+   3.5em so that the equation stays centred and does not run under the
+   number. */
+.yue div.math:has(> span.eqno) {
+    position: relative;
+    padding-inline: 3.5em;
+}
+
+.yue div.math > span.eqno {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    transform: translateY(-50%);
+}
