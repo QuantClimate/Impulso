@@ -9,7 +9,7 @@ import numpy as np
 from pydantic import Field, field_validator, model_validator
 
 from impulso._arviz_compat import InferenceDataLike
-from impulso._base import ImpulsoBaseModel
+from impulso._base import ImpulsoBaseModel, reject_untagged_prior
 from impulso._design import build_lag_design_matrix
 from impulso._optional import require_all
 from impulso._posterior import COEFFICIENTS, DEGREES_OF_FREEDOM, EXOG_COEFFICIENTS, INTERCEPT, LATENT_PATHS
@@ -947,6 +947,8 @@ class VAR(ImpulsoBaseModel):
     volatility: Literal["constant", "sv"] | Constant | StochasticVolatility | PyMCVolatilityProcess = "constant"
     exog_prior_scale: float | tuple[float, ...] = 100.0
     error_dist: Literal["gaussian", "student_t"] | Gaussian | StudentT | ErrorDistribution = "gaussian"
+
+    _prior_is_tagged = field_validator("prior", mode="before")(reject_untagged_prior)
 
     @field_validator("exog_prior_scale")
     @classmethod

@@ -9,13 +9,17 @@ from pydantic import ValidationError
 from impulso._arviz_compat import make_idata
 from impulso.results import (
     ConditionalForecastResult,
+    CounterfactualResult,
+    DynamicMultiplierResult,
     FEVDResult,
     ForecastResult,
     HDIResult,
     HistoricalDecompositionResult,
     IRFResult,
     LagOrderResult,
+    SVForecastResult,
     VARResultBase,
+    VolatilityResult,
 )
 from impulso.scenario import VariablePath
 
@@ -391,3 +395,67 @@ class TestConditionalForecastResultAccessors:
     def test_pinned_values_empty_without_conditions(self):
         result = _make_conditional_forecast_result()
         assert result.pinned_values() == {"y1": [], "y2": []}
+
+
+def _draws(*shape, seed=46):
+    return np.random.default_rng(seed).standard_normal((2, 50, *shape))
+
+
+def _make_dynamic_multiplier_result():
+    da = xr.DataArray(
+        _draws(5, 2, 1),
+        dims=["chain", "draw", "horizon", "response", "exog"],
+        coords={"horizon": np.arange(5), "response": ["y1", "y2"], "exog": ["x"]},
+        name="dynamic_multiplier",
+    )
+    idata = make_idata(posterior_predictive=xr.Dataset({"dynamic_multiplier": da}))
+    return DynamicMultiplierResult.model_construct(idata=idata, horizon=4, var_names=["y1", "y2"], exog_names=["x"])
+
+
+def _make_counterfactual_result():
+    time = pd.date_range("2000-01-01", periods=6, freq="QS")
+    da = xr.DataArray(
+        _draws(6, 2),
+        dims=["chain", "draw", "time", "variable"],
+        coords={"time": time, "variable": ["y1", "y2"]},
+        name="counterfactual",
+    )
+    idata = make_idata(posterior_predictive=xr.Dataset({"counterfactual": da}))
+    return CounterfactualResult.model_construct(idata=idata, var_names=["y1", "y2"])
+
+
+def _make_volatility_result():
+    h = xr.DataArray(_draws(6), dims=["chain", "draw", "time"], name="h")
+    idata = make_idata(posterior=xr.Dataset({"h": h}))
+    index = pd.date_range("2000-01-01", periods=6, freq="QS")
+    return VolatilityResult.model_construct(idata=idata, series_name="y", index=index)
+
+
+def _make_sv_forecast_result():
+    da = xr.DataArray(_draws(4), dims=["chain", "draw", "step"], name="forecast")
+    idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+    return SVForecastResult.model_construct(idata=idata, series_name="y", steps=4, index=None)
+
+
+@pytest.mark.parametrize(
+    "make_result",
+    [
+        TestForecastResultMethods()._make_result,
+        _make_irf_result,
+        _make_dynamic_multiplier_result,
+        _make_fevd_result,
+        _make_hd_result,
+        _make_conditional_forecast_result,
+        _make_counterfactual_result,
+        _make_volatility_result,
+        _make_sv_forecast_result,
+    ],
+    ids=lambda f: f.__name__,
+)
+def test_hdi_forwards_prob(make_result):
+    """`prob=` must reach the HDI: a narrower band nests strictly inside a wider one."""
+    result = make_result()
+    narrow, wide = result.hdi(prob=0.5), result.hdi(prob=0.95)
+    assert (wide.lower.values <= narrow.lower.values).all()
+    assert (narrow.upper.values <= wide.upper.values).all()
+    assert ((wide.upper - wide.lower).values > (narrow.upper - narrow.lower).values).all()

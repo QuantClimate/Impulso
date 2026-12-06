@@ -110,7 +110,7 @@ class VARResultBase(ImpulsoBaseModel):
 
     @abstractmethod
     def to_dataframe(self) -> pd.DataFrame:
-        """Convert result to a tidy DataFrame."""
+        """Posterior median of the result as a wide DataFrame (one row per index value, one column per series)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -208,7 +208,13 @@ class ForecastResult(VARResultBase):
         return HDIResult(lower=lower, upper=upper, prob=prob)
 
     def to_dataframe(self) -> pd.DataFrame:
-        """Convert to long-format DataFrame."""
+        """Posterior median forecast as a wide DataFrame.
+
+        Returns:
+            DataFrame with one row per forecast step (index named `"step"`,
+            starting at 0) and one column per variable in `var_names`. Same
+            values as `median()`, whose index is unnamed.
+        """
         forecast = self._pp()["forecast"]
         med = forecast.median(dim=("chain", "draw")).values
         df = pd.DataFrame(med, columns=self.var_names)

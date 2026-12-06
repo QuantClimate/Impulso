@@ -266,6 +266,15 @@ class TestResultSurface:
         assert (summary["hdi_lower"] <= summary["median"]).all()
         assert (summary["median"] <= summary["hdi_upper"]).all()
 
+    def test_hdi_forwards_prob(self):
+        fitted = ConjugateVAR(lags=1, prior=NIWPrior(), draws=200, seed=0).fit(_unidirectional_data())
+        result = fitted.granger_causality("y2", "y1")
+        (lo50, hi50), (lo95, hi95) = result.hdi(prob=0.5), result.hdi(prob=0.95)
+        assert lo95 < lo50 <= hi50 < hi95
+        narrow, wide = result.summary(prob=0.5), result.summary(prob=0.95)
+        assert (wide["hdi_lower"] < narrow["hdi_lower"]).all()
+        assert (narrow["hdi_upper"] < wide["hdi_upper"]).all()
+
     def test_norm_draws_are_the_per_draw_euclidean_norm(self, hand_built):
         result = hand_built.granger_causality("y2", "y1", standardize=False)
         assert result.norm_draws.shape == (2, 10)

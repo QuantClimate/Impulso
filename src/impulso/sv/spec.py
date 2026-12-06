@@ -3,8 +3,9 @@
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+from pydantic import field_validator
 
-from impulso._base import ImpulsoBaseModel
+from impulso._base import ImpulsoBaseModel, reject_untagged_prior
 from impulso.sv.data import SVData
 from impulso.sv.dynamics import AR1, SV_DYNAMICS_REGISTRY, RandomWalk, SVDynamics
 from impulso.sv.priors import SVDefaultPrior, SVPrior
@@ -41,6 +42,8 @@ class StochasticVolatility(ImpulsoBaseModel):
     # a nested field like this one trips a pydantic 2.0 bug in that configuration.
     dynamics: Literal["random_walk", "ar1"] | RandomWalk | AR1 | SVDynamics = "random_walk"
     prior: Literal["default"] | SVDefaultPrior | SVPrior = "default"
+
+    _prior_is_tagged = field_validator("prior", mode="before")(reject_untagged_prior)
 
     @property
     def resolved_dynamics(self) -> SVDynamics:

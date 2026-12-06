@@ -706,3 +706,18 @@ class TestRotationConsistency:
             identified.historical_decomposition()
         with pytest.raises(ValueError, match="counterfactual under time-varying volatility"):
             identified.counterfactual(shocks=[])
+
+
+class TestShockMatrixCache:
+    """The `shock_matrix` memo lives in a declared private attribute and never outlives the fields it was built from."""
+
+    def test_cache_is_not_stored_in_the_model_dict(self, identified_cholesky):
+        identified_cholesky.shock_matrix()
+        assert not [k for k in vars(identified_cholesky) if k.startswith("_shock_matrix_cache")]
+
+    def test_model_copy_with_new_scheme_recomputes(self, identified_cholesky):
+        P_original = identified_cholesky.shock_matrix().values
+        swapped = identified_cholesky.model_copy(update={"scheme": Cholesky(ordering=["y2", "y1"])})
+        assert swapped.shock_names == ["y2", "y1"]
+        assert not np.array_equal(swapped.shock_matrix().values, P_original)
+        np.testing.assert_array_equal(identified_cholesky.shock_matrix().values, P_original)
