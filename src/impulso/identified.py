@@ -1,12 +1,13 @@
 """IdentifiedVAR — structural VAR with identified shocks."""
 
 import warnings
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from impulso._arviz_compat import InferenceDataLike, make_idata
 from impulso._base import ImpulsoBaseModel
@@ -84,6 +85,18 @@ class IdentifiedVAR(ImpulsoBaseModel):
     # invariant attribute rule.
     error_dist: ErrorDistribution = Field(default_factory=Gaussian)  # ty: ignore[invalid-assignment]
     scheme: IdentificationScheme  # P3: needed for at= queries
+    _shock_matrix_cache: dict[int | str | None, xr.DataArray] = PrivateAttr(default_factory=dict)
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Copy the model; a copy with changed fields starts with an empty `shock_matrix` cache.
+
+        Pydantic carries private attributes into the copy, so without the reset a copy
+        with a new `scheme` (or posterior) would serve the original's memoised shock matrix.
+        """
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            copied._shock_matrix_cache = {}
+        return copied
 
     def _posterior(self) -> xr.Dataset:
         """The `posterior` group as an `xarray.Dataset`; see `impulso._posterior.posterior_dataset`.
@@ -125,8 +138,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
         # "last" and `0` must share one rotation draw.
         t = None if at == "all" else self._resolve_at(at)
         key = "all" if at == "all" else (t if self.volatility.is_time_varying else None)
-        cache_attr = f"_shock_matrix_cache_{key!r}"
-        cached = getattr(self, cache_attr, None)
+        cached = self._shock_matrix_cache.get(key)
         if cached is not None:
             return cached
 
@@ -174,7 +186,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
         if diagnostics:
             result.attrs.update(diagnostics)
 
-        object.__setattr__(self, cache_attr, result)
+        self._shock_matrix_cache[key] = result
         return result
 
     def _resolve_at(self, at: AtParam) -> int | None:
