@@ -631,7 +631,12 @@ def _resolve_adjusting(adjusting: list[str] | None, shock_names: list[str]) -> l
     return sorted(set(indices))
 
 
-def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.random.Generator) -> np.ndarray:
+def _forecast_shock_matrices(
+    identified: IdentifiedVAR,
+    steps: int,
+    rng: np.random.Generator,
+    prescriptions: list[tuple[int, int, float]],
+) -> np.ndarray:
     """Scheme-identified structural matrices for the forecast horizon.
 
     Constant volatility broadcasts the memoised `shock_matrix(at=None)` —
@@ -641,6 +646,11 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
     (the `_samples_rotations` capability flag, e.g. `SignRestriction`)
     cannot yet pin one rotation per draw across steps and error there.
 
+    Under a unit-effect `scale` (`P P' != Sigma`) every column is rescaled
+    to one standard deviation (`P P' = Sigma`) so the random shocks carry
+    the reduced-form covariance; prescribed `(shock, step)` entries keep
+    the scheme's scaled column, since their values are fixed, not drawn.
+
     Raises:
         ValueError: On a rotation-sampling scheme under time-varying
             volatility, or if any posterior draw's matrix carries a `NaN`.
@@ -649,6 +659,7 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
     if not identified.volatility.is_time_varying:
         P = identified.shock_matrix(at=None).values  # (C, D, n, n)
         P_path = np.broadcast_to(P[:, :, np.newaxis, :, :], (*P.shape[:2], steps, *P.shape[2:])).copy()
+        L_path = None
     else:
         if getattr(identified.scheme, "_samples_rotations", False):
             raise ValueError(
@@ -669,6 +680,16 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
                 n_lags=identified.n_lags,
             )
     _require_finite_shock_matrix(P_path)
+    if getattr(identified.scheme, "scale", None) is not None:
+        if L_path is None:
+            L = identified.volatility.cholesky_at(posterior, t=None)
+            L_path = np.broadcast_to(L[:, :, np.newaxis, :, :], P_path.shape)
+        # ||L^{-1} p_j|| is each column's size in standard deviations (1 when P P' = Sigma).
+        col_sd = np.linalg.norm(np.linalg.solve(L_path, P_path), axis=-2)
+        P_sd = P_path / col_sd[..., np.newaxis, :]
+        for j, h, _ in prescriptions:
+            P_sd[:, :, h, :, j] = P_path[:, :, h, :, j]
+        P_path = P_sd
     return P_path
 
 
@@ -758,7 +779,7 @@ def structural_scenario_engine(
 
     b_path = deterministic_forecast_path(posterior, identified.data, identified.n_lags, steps, exog_future)
     rng = seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
-    P_path = _forecast_shock_matrices(identified, steps, rng)
+    P_path = _forecast_shock_matrices(identified, steps, rng, prescriptions)
 
     return _stacked_shock_solve(
         b_path=b_path,
@@ -891,7 +912,10 @@ def _absorb_conditions(
     Reduces the full constraint rows to the adjusting columns, folds the
     prescribed and free contributions into the rhs, checks per-draw
     numerical rank, and fills the adjusting entries per the conditioning
-    mode. Returns the per-draw condition part of the plausibility
+    mode. Under `path_uncertainty="unconditional"` the adjusting mean
+    absorbs only `c_D` (the free block's expected contribution is zero),
+    not the realised free draws, so the pinned coordinates keep the full
+    `C_A C_A' + C_F C_F'` spread. Returns the per-draw condition part of the plausibility
     statistic, `c_D'(C_A C_A' + C_F C_F')^{-1} c_D` with
     `c_D = cbar - C_D v_S`: the pins' Mahalanobis distance from their
     unconditional law given the prescriptions, independent of the free draws.
@@ -926,7 +950,10 @@ def _absorb_conditions(
             UserWarning,
             stacklevel=5,
         )
-    alpha = np.linalg.solve(G_A, ctilde[..., np.newaxis])[..., 0]
+    # Built from c_D, not ctilde: subtracting the realised free draws here
+    # would cancel them at the pins and shrink the unconditional band (#243).
+    # In mean mode the free block is zero, so c_D == ctilde.
+    alpha = np.linalg.solve(G_A, c_D[..., np.newaxis])[..., 0]
     E_A_mean = np.einsum("cdrk,cdr->cdk", C_A, alpha)
 
     if xi_flat is not None and path_uncertainty == "none":

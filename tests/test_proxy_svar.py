@@ -260,6 +260,19 @@ class TestProxySVARGuardRails:
         with pytest.warns(UserWarning, match="unit-effect"):
             ivar.fevd(horizon=5)
 
+    def test_density_scenario_bands_invariant_to_scale(self):
+        """#242: structural_scenario draws through a Sigma factor, so `scale` leaves the bands unchanged."""
+        from impulso.scenario import VariablePath
+
+        kwargs = {"steps": 4, "conditions": [VariablePath(variable="y2", values=0.1)], "seed": 5}
+        scaled = self._identified(scale=10.0).structural_scenario(**kwargs)
+        sd = self._identified().structural_scenario(**kwargs)
+        np.testing.assert_allclose(
+            scaled.idata.posterior_predictive["forecast"].values,
+            sd.idata.posterior_predictive["forecast"].values,
+            atol=1e-8,
+        )
+
     def test_hd_collapses_unidentified_to_remainder(self):
         ivar = self._identified()
         hd = ivar.historical_decomposition()
