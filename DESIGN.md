@@ -137,8 +137,10 @@ Sans carries the evidence — labels, ticks, legends. No third role exists.
 ## Layout
 
 The chrome is shibuya's three-region documentation layout: left navigation, a reading column, and a
-right in-page table of contents, all theme-governed. The project's own layout decisions live in the
-figures and content structure:
+right in-page table of contents, all theme-governed except vertical spacing in the reading column:
+`docs/stylesheets/extra.css` tightens the gaps between list items, around headings and around
+display equations, and puts each equation number on its equation's line. The project's own layout
+decisions live in the figures and content structure:
 
 - Figures are compact and consistent: 5.5in × 3in at 250 dpi, constrained layout, saved tight with
   transparent background so they sit directly on the page's paper ground in either mode.
