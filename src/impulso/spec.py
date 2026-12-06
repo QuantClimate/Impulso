@@ -9,7 +9,7 @@ import numpy as np
 from pydantic import Field, field_validator, model_validator
 
 from impulso._arviz_compat import InferenceDataLike
-from impulso._base import ImpulsoBaseModel
+from impulso._base import ImpulsoBaseModel, reject_untagged_prior
 from impulso._design import build_lag_design_matrix
 from impulso._optional import require_all
 from impulso._posterior import COEFFICIENTS, DEGREES_OF_FREEDOM, EXOG_COEFFICIENTS, INTERCEPT, LATENT_PATHS
@@ -687,8 +687,15 @@ def _intercept_mask(endog_names: Sequence[str], intercept_equations: Sequence[st
     return np.array([name in intercept_equations for name in endog_names], dtype=bool)
 
 
-def _register_intercept(intercept_mask: np.ndarray) -> "tuple[pt.TensorVariable | None, pt.TensorVariable]":
+def _register_intercept(
+    intercept_mask: np.ndarray, sd: np.ndarray
+) -> "tuple[pt.TensorVariable | None, pt.TensorVariable]":
     """Register `VAR.build_in_model`'s intercept.
+
+    Args:
+        intercept_mask: Boolean `(n_vars,)` mask of the equations that get an intercept.
+        sd: Prior standard deviation of each equation's intercept, shape
+            `(n_vars,)`; entries of excluded equations are ignored.
 
     Returns:
         Tuple `(intercept, intercept_term)`: the free variable (`None` when
@@ -700,10 +707,10 @@ def _register_intercept(intercept_mask: np.ndarray) -> "tuple[pt.TensorVariable 
 
     n_vars = intercept_mask.size
     if intercept_mask.all():
-        intercept = pm.Normal(INTERCEPT, mu=0, sigma=1, dims="var")
+        intercept = pm.Normal(INTERCEPT, mu=0, sigma=sd, dims="var")
         return intercept, intercept
     if intercept_mask.any():
-        intercept = pm.Normal(INTERCEPT, mu=0, sigma=1, dims="var_intercept")
+        intercept = pm.Normal(INTERCEPT, mu=0, sigma=sd[intercept_mask], dims="var_intercept")
         return intercept, pt.zeros(n_vars)[np.flatnonzero(intercept_mask)].set(intercept)
     return None, pt.zeros(n_vars)
 
@@ -734,6 +741,27 @@ def _register_likelihood(
     if potential:
         return pm.Potential("obs", error_dist.logp(mu=mu, chol=L, value=Y))
     return error_dist.build_likelihood("obs", mu=mu, chol=L, observed=Y, dims=("time", "var"))
+
+
+def _equation_prior_sd(scale: float | Sequence[float], sigma: np.ndarray) -> np.ndarray:
+    """Per-equation `scale_i * sigma_i`: the contribution-space unit of docs/adr/0012.
+
+    Args:
+        scale: `VAR.exog_prior_scale` — a scalar, or one entry per equation.
+        sigma: Per-endogenous-variable AR(1) residual standard deviation, shape `(n_vars,)`.
+
+    Returns:
+        Array of shape `(n_vars,)`.
+
+    Raises:
+        ValueError: If `scale` is a sequence whose length is not `sigma`'s.
+    """
+    scale_arr = np.asarray(scale, dtype=float)
+    if scale_arr.ndim and scale_arr.shape != sigma.shape:
+        raise ValueError(
+            f"exog_prior_scale must be a scalar or have {sigma.size} entries to match n_vars, got {scale_arr.size}"
+        )
+    return scale_arr * sigma
 
 
 def _exog_prior_sigma(
@@ -791,11 +819,7 @@ def _exog_prior_sigma(
             intercept, so the coefficient is not identified; the floor below
             would happily hand it a wide prior and hide that.
     """
-    scale_arr = np.asarray(scale, dtype=float)
-    if scale_arr.ndim and scale_arr.shape != sigma.shape:
-        raise ValueError(
-            f"exog_prior_scale must be a scalar or have {sigma.size} entries to match n_vars, got {scale_arr.size}"
-        )
+    equation_sd = _equation_prior_sd(scale, sigma)
 
     s = x_exog.std(axis=0, ddof=1)
     # Checked before the floor is applied: the floor exists to tame columns with
@@ -811,7 +835,7 @@ def _exog_prior_sigma(
         )
     peak = np.abs(x_exog).max(axis=0)
     s_eff = np.maximum(s, _EXOG_SD_FLOOR_FRACTION * peak)
-    return scale_arr.reshape(-1, 1) * np.outer(sigma, 1.0 / s_eff)
+    return np.outer(equation_sd, 1.0 / s_eff)
 
 
 @dataclass(frozen=True)
@@ -894,8 +918,11 @@ class VAR(ImpulsoBaseModel):
             equation tight (such as an embedded latent series, which has no
             data to pull a loose prior back) and the rest loose; its length is
             checked against the number of endogenous variables when the graph
-            is built. Every entry must be positive and finite. Governs the
-            exogenous block only; `prior` governs the lag coefficients.
+            is built. Every entry must be positive and finite. Also sets the
+            intercept prior, `Normal(0, exog_prior_scale_i * sigma_i)` — the
+            same rule for a regressor fixed at 1 — so the intercept is not
+            shrunk towards zero for data in levels. `prior` governs the lag
+            coefficients.
             `VAR.fit`, `VAR.prior_predictive` and `VAR.build_in_model` build
             the same graph, so it applies to all three.
         error_dist: Observation error distribution — shorthand string
@@ -908,7 +935,7 @@ class VAR(ImpulsoBaseModel):
     """
 
     lags: int | Literal["aic", "bic", "hq"] = Field(...)
-    max_lags: int | None = None
+    max_lags: int | None = Field(None, ge=1)
     # Concrete adapters are listed ahead of the bare protocol so a dict (from
     # model_dump) is validated against a concrete schema instead of falling through
     # to the protocol arm, which only accepts an already-built instance. No explicit
@@ -920,6 +947,8 @@ class VAR(ImpulsoBaseModel):
     volatility: Literal["constant", "sv"] | Constant | StochasticVolatility | PyMCVolatilityProcess = "constant"
     exog_prior_scale: float | tuple[float, ...] = 100.0
     error_dist: Literal["gaussian", "student_t"] | Gaussian | StudentT | ErrorDistribution = "gaussian"
+
+    _prior_is_tagged = field_validator("prior", mode="before")(reject_untagged_prior)
 
     @field_validator("exog_prior_scale")
     @classmethod
@@ -1401,8 +1430,12 @@ class VAR(ImpulsoBaseModel):
         # graph from before `intercept_equations` existed). A strict subset
         # gets a shorter free variable on its own coord, scattered into a
         # length-`n_vars` vector with literal zeros for the excluded
-        # equations; excluding every equation drops the term entirely.
-        intercept, intercept_term = _register_intercept(intercept_mask)
+        # equations; excluding every equation drops the term entirely. Its
+        # prior is the exogenous one (ADR-0012) for a regressor fixed at 1:
+        # sd_i = exog_prior_scale_i * sigma_i, so it scales with the data.
+        intercept, intercept_term = _register_intercept(
+            intercept_mask, _equation_prior_sd(self.exog_prior_scale, sigma)
+        )
 
         # VAR coefficients with Minnesota prior. With latent series this also keeps the latent block
         # stationary (ADR-0016, ADR-0017).
@@ -1702,7 +1735,7 @@ class VAR(ImpulsoBaseModel):
 
         # Resolve lags
         if isinstance(self.lags, str):
-            max_lags = self.max_lags or 12
+            max_lags = 12 if self.max_lags is None else self.max_lags
             ic = select_lag_order(data, max_lags=max_lags)
             n_lags = getattr(ic, self.lags)
         else:

@@ -670,3 +670,54 @@ class TestLongRunRestrictionPipeline:
 
         assert np.isnan(contributions[0, :5]).all()
         assert not np.isnan(contributions[0, 5:]).any()
+
+
+class TestRotationConsistency:
+    """Rotation-sampling schemes must not mix rotations within one quantity."""
+
+    @staticmethod
+    def _identified(synthetic_idata_2v, var_data_2v, volatility):
+        from impulso.identification import SignRestriction
+
+        return IdentifiedVAR.model_construct(
+            idata=synthetic_idata_2v,
+            n_lags=1,
+            data=var_data_2v,
+            var_names=["y1", "y2"],
+            volatility=volatility,
+            scheme=SignRestriction(restrictions={"y1": {"a": "+"}}, n_rotations=50),
+        )
+
+    def test_at_spellings_share_one_rotation_under_constant_volatility(self, synthetic_idata_2v, var_data_2v):
+        from impulso.volatility import Constant
+
+        identified = self._identified(synthetic_idata_2v, var_data_2v, Constant())  # random_seed=None
+        P_none = identified.shock_matrix(at=None).values
+        np.testing.assert_array_equal(identified.shock_matrix(at="last").values, P_none)
+        np.testing.assert_array_equal(identified.shock_matrix(at=0).values, P_none)
+
+    def test_per_period_paths_refuse_rotation_sampling_under_time_varying_volatility(
+        self, synthetic_idata_2v, var_data_2v
+    ):
+        from impulso.volatility import Constant
+
+        identified = self._identified(synthetic_idata_2v, var_data_2v, Constant(is_time_varying=True))
+        with pytest.raises(ValueError, match="historical_decomposition under time-varying volatility"):
+            identified.historical_decomposition()
+        with pytest.raises(ValueError, match="counterfactual under time-varying volatility"):
+            identified.counterfactual(shocks=[])
+
+
+class TestShockMatrixCache:
+    """The `shock_matrix` memo lives in a declared private attribute and never outlives the fields it was built from."""
+
+    def test_cache_is_not_stored_in_the_model_dict(self, identified_cholesky):
+        identified_cholesky.shock_matrix()
+        assert not [k for k in vars(identified_cholesky) if k.startswith("_shock_matrix_cache")]
+
+    def test_model_copy_with_new_scheme_recomputes(self, identified_cholesky):
+        P_original = identified_cholesky.shock_matrix().values
+        swapped = identified_cholesky.model_copy(update={"scheme": Cholesky(ordering=["y2", "y1"])})
+        assert swapped.shock_names == ["y2", "y1"]
+        assert not np.array_equal(swapped.shock_matrix().values, P_original)
+        np.testing.assert_array_equal(identified_cholesky.shock_matrix().values, P_original)

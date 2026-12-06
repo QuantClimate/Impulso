@@ -14,33 +14,32 @@
 
 # %% [markdown]
 # # The conjugate VAR: fast Bayesian estimation
-# ## When to reach for `ConjugateVAR` instead of the NUTS VAR
 #
-# Impulso estimates a reduced-form VAR two ways. Both return the *same* `FittedVAR`, so
-# identification, impulse responses, FEVDs, and forecasts are byte-for-byte identical
-# downstream. What differs is the **mode of inference**:
+# Impulso offers two estimators for a reduced-form **vector autoregression** (VAR), a linear
+# system predicting each series from past values of all series. Both return a `FittedVAR`,
+# so identification, impulse responses, forecast error variance decompositions (FEVDs), and
+# forecasts share one downstream interface:
 #
-# - **The NUTS VAR** (`VAR`) places *independent-Normal* priors on the coefficients and
-#   samples the full posterior with Hamiltonian Monte Carlo. Maximally flexible — it admits
-#   per-equation shrinkage, stochastic volatility, sign restrictions, and external
-#   instruments — but every coefficient is a sampled latent, so large systems are slow.
-# - **The conjugate VAR** (`ConjugateVAR`) places a *Normal-Inverse-Wishart* prior, which is
-#   conjugate to the VAR likelihood. The coefficient/covariance posterior is then available
-#   in **closed form**: we draw $(\beta, \Sigma)$ analytically and reserve Monte Carlo for a
-#   single low-dimensional hyperparameter — the Minnesota tightness $\lambda$ — which the
-#   data *selects* by marginal likelihood ({cite:t}`giannoneLenzaPrimiceri2015`).
+# - **The NUTS VAR (`VAR`):** places independent-Normal priors on lag coefficients and
+#   samples the full posterior via the No-U-Turn Sampler (NUTS), a Hamiltonian Monte Carlo
+#   (HMC) algorithm. It supports equation-specific shrinkage, stochastic volatility,
+#   Student-$t$ errors, exogenous regressors, and custom priors, at the cost of sampling
+#   every parameter by MCMC.
+# - **The conjugate VAR (`ConjugateVAR`):** places a **Normal-Inverse-Wishart** (NIW) prior
+#   on coefficients and residual covariance $(\beta, \Sigma)$. Because this prior is
+#   conjugate to the Gaussian VAR likelihood, $(\beta, \Sigma)$ has a closed-form posterior.
+#   MCMC samples only the Minnesota tightness $\lambda$, chosen from the data by marginal
+#   likelihood following {cite:t}`giannoneLenzaPrimiceri2015`.
 #
-# This notebook fits both on the same series, shows they reach the same structural
-# conclusions, times them, and ends with a rule for choosing between them. We use an
-# **environmental** system — a German climate–energy VAR — rather than the usual
-# macro data, to show the machinery is domain-agnostic.
+# We fit both estimators to a four-variable monthly Berlin climate system (1980–2024),
+# compare speed and impulse responses, and select lag order by marginal likelihood.
 #
 # :::{admonition} Scope
 # :class: note
-# This is the estimator-first tour. For the conjugate VAR wearing a *deterministic
-# volatility break* — the COVID application it was built for — see
-# [Estimating a VAR after March 2020](post-march-2020.py). Why a conjugate estimator is a
-# *sibling* of `VAR` rather than a mode of it is recorded in ADR 0004.
+# This tutorial compares the two constant-volatility estimators. For `ConjugateVAR` with a
+# deterministic volatility break (its pandemic application), see
+# [Estimating a VAR after March 2020](post-march-2020.py). ADR 0004 explains why
+# `ConjugateVAR` is a sibling class to `VAR` rather than a mode of it.
 # :::
 
 # %% tags=["remove-cell"]
@@ -74,24 +73,23 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Data: a German climate–energy system
 #
-# Weather is where the environment meets the economy: temperature drives heating and
-# cooling demand, sunshine and wind set renewable supply, and rainfall feeds hydro and
-# agriculture. We assemble a four-variable monthly system for Berlin (1980–2024) from the
-# **ERA5 reanalysis** ({cite:t}`hersbach2020`), served by the
-# [Open-Meteo](https://open-meteo.com/) historical archive.
+# Temperature drives heating and cooling demand, solar radiation and wind set renewable
+# supply, and rainfall feeds hydropower and agriculture. We use 540 monthly observations
+# (January 1980 to December 2024, 45 years) for Berlin (52.52°N, 13.41°E) from the **ERA5
+# reanalysis** of {cite:t}`hersbach2020`, a gridded climate reconstruction blending
+# observations with a forecast model, via [Open-Meteo](https://open-meteo.com/).
 #
-# | Variable | ERA5 series (monthly mean of daily) | Unit | Economic reading |
-# |----------|-------------------------------------|------|------------------|
-# | `temperature` | `temperature_2m_mean` | °C | heating / cooling demand |
+# | Variable | ERA5 series (monthly mean of daily values) | Unit | Economic reading |
+# |----------|--------------------------------------------|------|------------------|
+# | `temperature` | `temperature_2m_mean` | °C | heating and cooling demand |
 # | `radiation` | `shortwave_radiation_sum` | MJ/m² | solar-PV potential |
 # | `wind` | `wind_speed_10m_mean` | km/h | wind-power potential |
-# | `precipitation` | `precipitation_sum` | mm/day | hydro / runoff |
+# | `precipitation` | `precipitation_sum` | mm/day | hydropower and runoff |
 #
-# The committed CSV is produced once by `scripts/fetch_berlin_climate.py` and read offline
-# here — no network call at render time. That script targets Open-Meteo's free archive
-# endpoint, so anyone can reproduce the file without credentials.
+# `scripts/fetch_berlin_climate.py` fetches this CSV from Open-Meteo's free archive without
+# credentials; we read the committed file offline ({numref}`climate-raw`).
 
-# %% mystnb={"figure": {"caption": "Raw monthly ERA5 series for Berlin, 1980–2024. Temperature and radiation are dominated by the seasonal cycle.", "name": "climate-raw"}, "image": {"alt": "Four raw monthly Berlin climate series, 1980-2024: temperature and radiation show a dominant seasonal cycle; wind and precipitation are noisier."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Raw monthly ERA5 series for Berlin, 1980–2024. Temperature and radiation follow a strong seasonal cycle; wind and precipitation vary irregularly.", "name": "climate-raw"}, "image": {"alt": "Four raw monthly Berlin climate series, 1980–2024: temperature and radiation follow a strong seasonal cycle; wind and precipitation vary irregularly."}} tags=["remove-input"]
 raw = pd.read_csv("data/berlin_climate.csv", index_col="date", parse_dates=True)
 
 fig, axes = plt.subplots(4, 1, figsize=(9, 6), sharex=True)
@@ -102,11 +100,11 @@ for ax, col in zip(axes, raw.columns, strict=True):
 _ = plotting.serif_title("Berlin climate — raw monthly means (1980–2024)", axes[0])
 
 # %% [markdown]
-# The raw series are overwhelmingly *seasonal* — a VAR fit on them would spend its
-# coefficients re-learning the calendar. We model **anomalies** instead: each observation
-# minus its month-of-year climatological mean, standardised to unit variance. The result is
-# stationary, comparable across variables, and lets impulse responses read in standard
-# deviations.
+# Temperature and radiation in {numref}`climate-raw` follow a strong annual cycle; fitting a
+# VAR to raw levels wastes parameters re-learning the calendar. We model **anomalies**
+# instead: each month minus its 1980–2024 calendar-month mean (its **climatology**), scaled
+# to unit standard deviation. Standardisation yields mean-zero, stationary series
+# ({numref}`climate-anomalies`) and expresses impulse responses in standard deviations.
 
 # %%
 climatology = raw.groupby(raw.index.month).transform("mean")
@@ -114,7 +112,7 @@ anomalies = raw - climatology
 anomalies = (anomalies - anomalies.mean()) / anomalies.std()
 anomalies.describe().round(2)
 
-# %% mystnb={"figure": {"caption": "Standardised monthly anomalies — the seasonal cycle removed. This is what the VAR sees.", "name": "climate-anomalies"}, "image": {"alt": "Four standardised anomaly series with the seasonal cycle removed: stationary, mean-zero fluctuations that the VAR actually models."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Standardised monthly anomalies for Berlin, 1980–2024, after removing calendar-month means.", "name": "climate-anomalies"}, "image": {"alt": "Four standardised monthly Berlin anomaly series, 1980–2024, centred on zero with seasonality removed."}} tags=["remove-input"]
 fig, axes = plt.subplots(4, 1, figsize=(9, 6), sharex=True)
 for ax, col in zip(axes, anomalies.columns, strict=True):
     ax.plot(anomalies.index, anomalies[col], linewidth=0.6, color=plotting.COLORS.oxblood)
@@ -125,12 +123,13 @@ _ = plotting.serif_title("Berlin climate — standardised anomalies", axes[0])
 # %% [markdown]
 # ## Fitting the conjugate VAR
 #
-# We use twelve lags — enough to capture up to a year of dynamic feedback in monthly data —
-# giving $4 \times 12 = 48$ coefficients per equation. The prior is the conjugate Minnesota
-# prior `NIWPrior`; `select=True` asks the estimator to choose the overall tightness
-# $\lambda$ by maximising the marginal likelihood and then sample its posterior, rather than
-# fixing it by hand ({cite:t}`giannoneLenzaPrimiceri2015`; the Minnesota shrinkage idea goes
-# back to {cite:t}`doan1984` and {cite:t}`litterman1986`).
+# We fit 12 monthly lags (one year of dynamics), giving $4 \times 12 = 48$ lag coefficients
+# plus 1 intercept per equation across 528 effective observations. The **Minnesota prior**
+# of {cite:t}`doan1984` and {cite:t}`litterman1986` curbs overfitting by shrinking distant
+# lags towards zero (`decay=2.0` scales prior variance as $1/l^2$ at lag $l$), governed by a
+# single tightness $\lambda$. With `select=True`, `NIWPrior` selects $\lambda$ by marginal
+# likelihood and samples its posterior by Metropolis following
+# {cite:t}`giannoneLenzaPrimiceri2015`.
 
 # %%
 LAGS = 12
@@ -146,16 +145,14 @@ print(f"data-selected Minnesota tightness  lambda = {lambda_hat:.3f}")
 print(f"conjugate fit wall-clock                  = {conjugate_seconds:.2f} s")
 
 # %% [markdown]
-# The estimator reports a posterior for $\lambda$ (not a fixed value): the data speak to how
-# much shrinkage the system needs. Everything downstream — coefficients, covariance, the base
-# Cholesky factor — was drawn in closed form conditional on those hyperparameter draws.
+# Conditional on each posterior draw of $\lambda$, `ConjugateVAR` draws the lag
+# coefficients, intercepts, residual covariance, and base Cholesky factor in closed form.
 #
 # ## The same model by NUTS
 #
-# To make this a clean *inference-mode* comparison, we fit the NUTS VAR at the **same**
-# tightness the conjugate estimator just selected (`MinnesotaPrior(tightness=lambda_hat)`).
-# Now the only differences are the prior family (independent-Normal vs conjugate NIW) and
-# the sampler — not the amount of shrinkage.
+# To isolate the estimator, we fit `VAR` with `NUTSSampler` at the conjugate median
+# (`MinnesotaPrior(tightness=lambda_hat)`). Matching $\lambda$ leaves only the prior family
+# (independent-Normal versus conjugate NIW) and the sampler to differ.
 
 # %%
 if ci:
@@ -180,9 +177,10 @@ az.summary(fitted_nuts.idata, var_names=["intercept"], kind="diagnostics")
 # %% [markdown]
 # ### Speed
 #
-# Both estimators fit the identical 4-variable, 12-lag system. The conjugate path spends
-# Monte Carlo only on a single scalar; NUTS explores a ~200-dimensional coefficient
-# posterior. At full render the gap is an order of magnitude or more.
+# Both estimators fit the same 4-variable, 12-lag model. `ConjugateVAR` runs Metropolis on 1
+# scalar ($\lambda$) and draws the remaining 206 parameters analytically; NUTS samples all
+# 206 (192 lag coefficients, 4 intercepts, and 10 covariance parameters) jointly. On a full
+# render, the conjugate fit runs at least an order of magnitude faster.
 
 # %%
 if ci:
@@ -197,18 +195,23 @@ else:
 # %% [markdown]
 # ## Downstream parity: identical structural machinery
 #
-# Because both estimators return a `FittedVAR`, identification is the same call on each. We
-# apply a Cholesky scheme with the ordering `radiation → temperature → wind → precipitation`
-# (solar forcing is the most exogenous; rainfall the most responsive). The ordering encodes
-# real assumptions — see [Monetary Policy Analysis](monetary-policy.py) for how much it can
-# matter — but here we hold it fixed and vary only the estimator.
+# Both estimators return a `FittedVAR`, so structural identification takes the same call.
+# **Cholesky identification** factorises the residual covariance $\Sigma$ into a
+# lower-triangular matrix under a chosen variable ordering: earlier variables affect later
+# ones within the same month, whereas later variables feed back only with a lag.
+#
+# Ordering `radiation → temperature → wind → precipitation` treats solar radiation as
+# unaffected within the month by temperature, wind, or rainfall, and rainfall as most
+# responsive (see [Monetary Policy Analysis](monetary-policy.py) for ordering sensitivity).
+# Holding this ordering fixed, we compute 24-month **impulse response functions** (IRFs) to
+# one-standard-deviation shocks ({numref}`irf-conjugate`).
 
 # %%
 ordering = ["radiation", "temperature", "wind", "precipitation"]
 irf_conjugate = fitted_conjugate.set_identification_strategy(Cholesky(ordering=ordering)).impulse_response(horizon=24)
 irf_nuts = fitted_nuts.set_identification_strategy(Cholesky(ordering=ordering)).impulse_response(horizon=24)
 
-# %% mystnb={"figure": {"caption": "Conjugate-VAR impulse responses (Cholesky). Column shock → row response, over 24 months.", "name": "irf-conjugate"}, "image": {"alt": "4x4 grid of conjugate-VAR impulse responses over 24 months: each panel shows one variable's response to a Cholesky-identified shock with credible bands."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Conjugate-VAR impulse responses (Cholesky) over 24 months: columns show shocks; rows show responses in standard deviations.", "name": "irf-conjugate"}, "image": {"alt": "Four-by-four grid of 24-month conjugate-VAR impulse responses under Cholesky identification, with posterior medians and credible bands for all 16 pairs."}} tags=["remove-input"]
 fig = irf_conjugate.plot()
 _ = fig.suptitle(
     "Conjugate VAR — impulse responses",
@@ -218,20 +221,19 @@ _ = fig.suptitle(
 )
 
 # %% [markdown]
-# Now overlay the two estimators on the same axes. If the conjugate VAR is a legitimate
-# estimator and not a shortcut, its responses should track the NUTS responses in shape and
-# sign, with band widths of the same order.
+# {numref}`irf-overlay` overlays both posteriors for two pairs (`radiation` to `temperature`
+# and `temperature` to `wind`), showing medians and 90% highest-density intervals (HDIs).
 
 # %%
 def irf_band(irf_result, shock, response, prob=0.9):
     """Return (horizons, median, hdi_low, hdi_high) for one shock→response pair."""
     draws = irf_result.idata.posterior_predictive["irf"].sel(shock=shock, response=response)
     median = draws.median(dim=("chain", "draw")).values
-    hdi = az.hdi(draws, hdi_prob=prob)["irf"]
-    return np.arange(median.shape[0]), median, hdi.sel(hdi="lower").values, hdi.sel(hdi="higher").values
+    hdi = az.hdi(draws, prob=prob, dim=["chain", "draw"])
+    return np.arange(median.shape[0]), median, hdi.sel(ci_bound="lower").values, hdi.sel(ci_bound="upper").values
 
 
-# %% mystnb={"figure": {"caption": "Conjugate vs NUTS impulse responses at the same tightness. Medians (lines) and 90% bands (shaded).", "name": "irf-overlay"}, "image": {"alt": "Two IRF panels overlaying conjugate and NUTS estimators: medians track closely and 90% bands overlap for radiation-to-temperature and temperature-to-wind."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Conjugate versus NUTS impulse responses at matched tightness: medians (lines) and 90% highest-density intervals (shaded).", "name": "irf-overlay"}, "image": {"alt": "Two panels overlaying conjugate and NUTS impulse responses for radiation-to-temperature and temperature-to-wind shocks: medians track closely and 90% intervals overlap."}} tags=["remove-input"]
 pairs = [("radiation", "temperature"), ("temperature", "wind")]
 fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 for ax, (shock, response) in zip(axes, pairs, strict=True):
@@ -245,12 +247,11 @@ for ax, (shock, response) in zip(axes, pairs, strict=True):
     ax.legend()
 
 # %% [markdown]
-# The two estimators tell the same structural story: a positive radiation (sunshine) shock
-# warms temperature; a warmth shock is followed by calmer winds. The medians track closely
-# and the bands overlap. They are *not* identical — the conjugate NIW prior imposes a
-# symmetric Kronecker structure across equations while the NUTS prior is independent-Normal —
-# and that is exactly the point: the inference mode is a modelling choice, not a source of
-# contradiction.
+# Both estimators recover the same dynamics: a positive radiation shock warms temperature,
+# and a positive temperature shock precedes calmer winds. Medians track closely and 90%
+# intervals overlap. Small differences come from the priors: `NIWPrior` links prior variance
+# symmetrically to $\Sigma$ (`cross_shrinkage=1.0`), whereas `MinnesotaPrior` uses
+# independent Normal priors per equation (`cross_shrinkage=0.5` by default).
 
 # %%
 if not ci:
@@ -262,19 +263,18 @@ if not ci:
     print(f"median-IRF shape correlation across all 16 shock/response pairs: {np.nanmean(correlations):.2f}")
 
 # %% [markdown]
-# ## Which lag order does the data prefer?
+# ## Which lag order do the data prefer?
 #
-# The closed form gives us more than speed. Every conjugate fit reports its **marginal
-# likelihood** — the density of the observed data under the model, with the coefficients and
-# covariance integrated out — on `fitted.evidence`. Ratios of those numbers are Bayes
-# factors, so the twelve-lag choice we made by convention can be put to the data instead.
+# Closed-form inference also gives each fit's log **marginal likelihood** (`fitted.evidence`),
+# the log density of the data with coefficients and covariance integrated out. Integration
+# penalises unused parameters automatically, so the ratio of two marginal likelihoods, their
+# **Bayes factor**, measures how strongly the data favour one lag order over another.
 #
-# One alignment matters. A VAR($p$) conditions on its first $p$ rows and models the rest, so
-# a VAR(1) and a VAR(12) on the same DataFrame are densities over *different* observations
-# and their ratio means nothing. We therefore feed each candidate a series pre-trimmed to
-# the longest lag order, `anomalies.iloc[LAGS - p:]`, so all three model exactly the same
-# response window and differ only in how far back they look. `compare_evidence` refuses the
-# comparison — loudly — if that alignment is missing.
+# Comparing lag orders requires an identical response window. A VAR($p$) conditions on its
+# first $p$ rows and scores the remaining $T - p$; untrimmed, VAR(1) scores 539 months while
+# VAR(12) scores 528. Trimming to `anomalies.iloc[LAGS - p:]` aligns `p1`, `p6`, and `p12`
+# on the same 528 months (January 1981 to December 2024), differing only in presample
+# length. `compare_evidence` raises a `ValueError` on any mismatch.
 
 # %%
 comparison_draws = 50 if ci else 250
@@ -295,37 +295,36 @@ print(f"preferred lag order: {evidence.best}")
 evidence.to_dataframe().round(3)
 
 # %% [markdown]
-# The `log_bayes_factor` column reads against the first model passed (`p1` here); the log10
-# column is the unit Kass and Raftery tabulate, and `posterior_probability` converts the
-# evidences to model weights under a flat prior over the three candidates. On these
-# de-seasonalised anomalies the short model wins by tens of log points: once the calendar is
-# removed, a month of Berlin weather carries little information about the next year of it,
-# and the extra lags buy less than they cost. We keep twelve lags for the rest of the
-# notebook so the estimator comparison stays on the system introduced above — but this is
-# the number to quote when someone asks why.
+# `log_bayes_factor` compares each model against `p1`, `log10_bayes_factor` converts that
+# ratio to base 10 (the Kass and Raftery scale, where magnitudes above 2 signal decisive
+# evidence), and `posterior_probability` normalises the evidences under equal prior weights
+# (1/3 each). On these deseasonalised anomalies, `p1` leads `p6` by 28.1 log points
+# (`log10_bayes_factor` of −12.2) and `p12` by 30.2 log points (`log10_bayes_factor` of
+# −13.1): without the seasonal cycle, monthly Berlin weather has short memory, so extra lags
+# add parameters faster than they improve fit. (We used 12 lags earlier to benchmark both
+# estimators on a 206-parameter model.)
 #
-# Two caveats travel with these values. Each is conditional on the presample the shared
-# window leaves in front of it, and each is evaluated at the $\lambda$ its own fit selected,
-# which makes the ratio an *empirical-Bayes* Bayes factor rather than a fully marginal one.
-# Both are stated on `ModelEvidence`.
+# Two caveats apply, both recorded on `ModelEvidence`. Each value conditions on the
+# presample before January 1981 (1, 6, or 12 months), and with `select=True` each is
+# evaluated at that fit's selected $\lambda$, yielding an empirical-Bayes Bayes factor
+# rather than a marginal likelihood integrated over $\lambda$.
 #
 # ## When to reach for which
 #
-# Both estimators share the entire post-fitting pipeline — identification, IRFs, FEVDs,
-# forecasts — so the choice is purely about the estimation path.
+# Both estimators share the post-fitting pipeline (identification, IRFs, FEVDs, and
+# forecasts), so the choice rests on the estimation assumptions you need.
 #
-# | Reach for the **conjugate VAR** when… | Reach for the **NUTS VAR** when… |
-# |----------------------------------------|-----------------------------------|
-# | speed matters — hyperparameter selection, model comparison, or many refits | you need per-equation or asymmetric cross-variable shrinkage |
-# | you want the tightness $\lambda$ chosen by the data (hierarchical) | you need stochastic volatility, sign restrictions, or external instruments |
-# | the conjugate NIW (symmetric, Kronecker) prior suits the problem | you need arbitrary or non-conjugate priors |
-# | the system is large and full MCMC over every coefficient is costly | you want full HMC convergence diagnostics on all coefficients |
+# | Use `ConjugateVAR` when | Use `VAR` (NUTS) when |
+# |-------------------------|-----------------------|
+# | speed matters (hyperparameter selection, model comparison, or repeated refits) | you need per-equation or asymmetric cross-variable shrinkage |
+# | you want $\lambda$ selected from the data via marginal likelihood | you need stochastic volatility, Student-$t$ errors, or exogenous regressors |
+# | a symmetric NIW prior and constant (or deterministic-break) volatility suffice | you need custom or non-conjugate priors |
+# | full MCMC over every parameter is too costly | you want HMC convergence diagnostics on every parameter |
 #
-# The conjugate VAR trades flexibility for closed-form speed and a data-driven prior. When
-# your problem fits inside that trade — as macro and climate systems with symmetric Minnesota
-# shrinkage usually do — it is the sharper tool. When you need volatility that moves or priors
-# that bend per equation, the NUTS VAR is there, and everything you build on top is the same.
+# `ConjugateVAR` trades modelling flexibility for closed-form speed, analytical evidence,
+# and data-selected shrinkage; `VAR` adds stochastic volatility, heavy-tailed errors,
+# exogenous regressors, and equation-specific priors behind the same `FittedVAR` interface.
 #
 # ## References
 #
-# The works cited above are collected on the [project bibliography](../references.md) page.
+# Full bibliographic details appear on the [project bibliography](../references.md) page.

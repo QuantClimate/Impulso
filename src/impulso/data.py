@@ -91,6 +91,10 @@ class VARData(ImpulsoBaseModel):
             raise ValueError(f"endog_names length {len(self.endog_names)} != endog columns {n}")
         if len(self.index) != t:
             raise ValueError(f"index length {len(self.index)} != endog rows {t}")
+        if not self.index.is_unique:
+            raise ValueError("index has duplicate dates; each row must be a distinct period")
+        if not self.index.is_monotonic_increasing:
+            raise ValueError("index must be sorted oldest-first; call df.sort_index() before building the data")
 
     @staticmethod
     def _validate_endog_varies(endog: np.ndarray, endog_names: Sequence[str]) -> None:

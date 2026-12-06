@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from pydantic import ValidationError
-from scipy.special import multigammaln  # ty: ignore[unresolved-import]
+from scipy.special import multigammaln  # ty: ignore[missing-module-member]
 from scipy.stats import multivariate_t as mvt
 
 from impulso import ConjugateVAR, NIWPrior, PandemicBreak, VARData, compare_evidence
@@ -155,19 +155,54 @@ class TestEvidenceValue:
         assert fitted.evidence is not None
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, abs=1e-8)
 
-    def test_fixed_prior_matches_matrix_t_reference(self):
+    @pytest.mark.parametrize(
+        ("own_lag_mean", "n_sum_of_coefficients_rows"),
+        [(1.0, 2), ((0.0, 1.0), 1)],
+        ids=["random_walk", "own_lag_mean"],
+    )
+    def test_fixed_prior_matches_matrix_t_reference(self, own_lag_mean, n_sum_of_coefficients_rows):
         data = _var_data(seed=5)
-        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0)
+        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0, own_lag_mean=own_lag_mean)
         fitted = ConjugateVAR(lags=2, prior=prior, draws=4, tune=0, seed=1).fit(data)
 
         response, regressors = _design(data.endog, 2)
-        dummies = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
-        expected = _matrix_t_logml(response, regressors, *dummies)
+        yd, xd = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
+        # GLP (2015): the sum-of-coefficients rows are appended to the data and their own
+        # ML divided out; the first k + n dummy rows are the plain Minnesota block. A
+        # variable with own-lag mean 0 has no sum-of-coefficients row.
+        n_plain = xd.shape[1] + data.endog.shape[1]
+        yb, xb, ye, xe = yd[:n_plain], xd[:n_plain], yd[n_plain:], xd[n_plain:]
+        assert ye.shape[0] == n_sum_of_coefficients_rows
+        expected = _matrix_t_logml(np.vstack([response, ye]), np.vstack([regressors, xe]), yb, xb) - _matrix_t_logml(
+            ye, xe, yb, xb
+        )
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
 
-    def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self):
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"prior": {"tightness": 0.3, "sum_of_coefficients": 1.0}},
+            {"prior": {"select": True}},
+            {"prior": {"tightness": 0.2}, "volatility": PandemicBreak(start=8)},
+        ],
+        ids=["fixed_tightness", "selected_tightness", "pandemic_break"],
+    )
+    def test_own_lag_mean_changes_the_evidence(self, spec):
+        """The reported evidence depends on the own-lag mean on every path, not only on the reference's."""
+        data = _var_data(seed=11, t_full=26)
+        volatility = spec.get("volatility")
+
+        def evidence(**own_lag_mean):
+            prior = NIWPrior(**spec["prior"], **own_lag_mean)
+            fitted = ConjugateVAR(lags=1, prior=prior, volatility=volatility, draws=4, tune=0, seed=0).fit(data)
+            return fitted.evidence.log_marginal_likelihood
+
+        assert abs(evidence(own_lag_mean=(0.0, 1.0)) - evidence()) > 1e-4
+
+    @pytest.mark.parametrize("own_lag_mean", [1.0, (0.0, 1.0)], ids=["random_walk", "own_lag_mean"])
+    def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self, own_lag_mean):
         data = _var_data(seed=7)
-        prior = NIWPrior(select=True)
+        prior = NIWPrior(select=True, own_lag_mean=own_lag_mean)
         fitted = ConjugateVAR(lags=1, prior=prior, draws=4, tune=0, seed=2).fit(data)
 
         lam = fitted.evidence.hyperparameters["lambda_"]
@@ -178,9 +213,10 @@ class TestEvidenceValue:
         off = _reference_logml(data, 1, prior, lam + 0.1)
         assert abs(off - expected) > 1e-4
 
-    def test_volatility_break_evidence_includes_the_jacobian(self):
+    @pytest.mark.parametrize("own_lag_mean", [1.0, (0.0, 1.0)], ids=["random_walk", "own_lag_mean"])
+    def test_volatility_break_evidence_includes_the_jacobian(self, own_lag_mean):
         data = _var_data(seed=11, t_full=26)
-        prior = NIWPrior(tightness=0.2)
+        prior = NIWPrior(tightness=0.2, own_lag_mean=own_lag_mean)
         break_at = 8
         volatility = PandemicBreak(start=break_at)
         fitted = ConjugateVAR(lags=1, prior=prior, volatility=volatility, draws=4, tune=0, seed=3).fit(data)

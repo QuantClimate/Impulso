@@ -15,52 +15,44 @@
 # %% [markdown]
 # # Estimating a VAR after March 2020
 #
-# In March, April, and May 2020 the U.S. economy moved by amounts that no
-# post-war month had ever recorded. Unemployment jumped from 3.5% in February to
-# 14.7% in April; real consumption collapsed and then rebounded within a quarter.
-# For a linear vector autoregression these three months are not a new regime —
-# they are outliers. A VAR estimates one residual covariance matrix $\Sigma$ for
-# the whole sample. Three observations that are twenty standard deviations from
-# anything before them inflate that single $\Sigma$ enormously, and every
-# forecast, impulse response, and credible band inherits the blow-up. Dropping
-# the months is not innocent either: it throws away the most informative episode
-# on record for how consumption responds to a labour-market shock.
+# In March–May 2020, the US economy recorded its largest post-war monthly swings: unemployment
+# jumped from 3.5% in February to 14.8% in April (a monthly change exceeding 68 pre-pandemic
+# standard deviations), while real personal consumption expenditures (PCE) fell 16.8% before
+# rebounding 8.3% in May. A linear **vector autoregression** (VAR), predicting each variable
+# from past values of all variables in the panel, assumes a constant residual covariance
+# $\Sigma$ (**homoscedasticity**). Three outlier months inflate $\Sigma$, distorting every
+# forecast, impulse response, and credible band (posterior uncertainty interval). Dropping
+# March–May 2020 instead discards the strongest co-movement on record between the labour market
+# and household spending.
 #
-# {cite:t}`lenzaPrimiceri2022` propose a middle path. Keep every observation, but
-# let the residual volatility rise for the pandemic months and decay smoothly
-# back to normal. Concretely, the residual covariance in month $t$ becomes
-# $s_t^2\,\Sigma$, with a common scalar $s_t$ that equals one before March 2020,
-# takes free values $\bar s_{\text{Mar}}, \bar s_{\text{Apr}}, \bar s_{\text{May}}$
-# during the outbreak, and then decays geometrically, $s_t = 1 + (\bar s_{\text{May}}-1)\,\rho^{\,t-t^\ast-2}$.
-# The change is deliberately minimal: a single common scale multiplies the whole
-# covariance, so the *shape* of the shock correlations — and therefore the
-# economics of the impulse responses — is preserved, while the *size* of the
-# shocks is allowed to spike and settle.
+# {cite:t}`lenzaPrimiceri2022` keep every observation and scale residual volatility during the
+# outbreak. In month $t$, the residual covariance becomes $s_t^2\,\Sigma$: the scalar $s_t$
+# equals 1 before March 2020 ($t < t^\ast$), takes free values $\bar s_{\text{Mar}}$,
+# $\bar s_{\text{Apr}}$, and $\bar s_{\text{May}}$ across March–May 2020, and decays
+# geometrically afterwards, $s_t = 1 + (\bar s_{\text{May}} - 1)\,\rho^{\,t - t^\ast - 2}$ for
+# $t \ge t^\ast + 3$. One common scalar lets shock sizes spike and settle while keeping
+# cross-variable shock correlations, and thus relative impulse-response shapes, intact.
 #
-# This tutorial reproduces that method with Impulso's conjugate estimator,
-# `ConjugateVAR`. The scales $\bar s$ and the decay $\rho$ are estimated jointly
-# with the prior tightness $\lambda$ by maximising the closed-form marginal
-# likelihood and sampling around the mode — the hierarchical, empirical-Bayes
-# treatment of $\lambda$ in {cite:t}`lenzaPrimiceri2022`, which is why Figure 1
-# below includes a posterior for $\lambda$ alongside the volatility scales.
+# We fit this model with `ConjugateVAR`, Impulso's closed-form conjugate VAR. Under a
+# **natural-conjugate Minnesota prior**, the **marginal likelihood** (data probability averaged
+# over all lag coefficients and $\Sigma$) has an analytic form. Maximising it and sampling
+# around the mode estimates five hyperparameters jointly: overall **prior tightness** $\lambda$
+# (shrinking lag coefficients towards a random-walk benchmark), the three outbreak scales, and
+# $\rho$, matching the hierarchical setup of {cite:t}`lenzaPrimiceri2022`.
 #
 # :::{admonition} What this reproduction does and does not match
 # :class: note
 #
-# The paper's economic design is reproduced faithfully: a seven-variable monthly
-# VAR (unemployment, employment, and five real-consumption / price series), 13
-# lags, the common-volatility break, and the joint estimation of $\lambda$ with
-# the outbreak scales. Two boundaries are worth stating plainly.
+# We match the paper's design: seven monthly series, 13 lags, the common-volatility break, and
+# joint estimation of $\lambda$ with the outbreak parameters. Two inputs differ:
 #
-# - **Data vintage.** The series ship with the docs as a current FRED download,
-#   not the real-time 2020 vintage the authors used. Revisions to the 2020
-#   national-accounts data move the numbers slightly, so the posterior scales
-#   here will not equal the paper's to the decimal.
-# - **The conditioning path.** The conditional forecast below pins unemployment
-#   to a reconstructed trajectory, not the paper's proprietary Blue Chip
-#   consensus path. The early portion mimics the mid-2020 consensus (a slow
-#   recovery); the post-2021 portion is a smooth extrapolation, labelled as such,
-#   not a survey forecast.
+# - **Data vintage:** Our bundled Federal Reserve Economic Data (FRED) CSV uses a current
+#   download rather than the authors' real-time 2020 release. Revisions shift 2020 readings
+#   (April unemployment is 14.8% here versus 14.7% initially), moving posterior scales away from
+#   the published modes.
+# - **Conditioning path:** A reconstructed unemployment trajectory replaces the proprietary
+#   Blue Chip consensus: a slow recovery through December 2021, followed by an exponential
+#   extrapolation from January 2022 onwards.
 # :::
 
 # %% tags=["remove-cell"]
@@ -91,14 +83,18 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## The data and the model panel
 #
-# The seven series come from FRED (`UNRATE`, `PAYEMS`, `PCE`, `PCES`, `PCEPI`,
-# `DSERRG3M086SBEA`, `PCEPILFE`), monthly from December 1988 to May 2020. The CSV
-# ships with the documentation, so this notebook makes no network calls at build
-# time. We follow the paper's transformations: unemployment enters as a level (a
-# rate in percentage points), and every other series enters as $100\times\log$ of
-# a real quantity — nominal consumption is deflated by its own price index, and
-# the price indices themselves enter in logs. Unemployment is ordered first,
-# which matters later for the Cholesky identification.
+# The bundled CSV contains 378 monthly FRED observations (December 1988 to May 2020) across
+# seven series: civilian unemployment (`UNRATE`), non-farm payroll employment (`PAYEMS`),
+# nominal PCE (`PCE`), nominal services PCE (`PCES`), the PCE price index (`PCEPI`), the PCE
+# services price index (`DSERRG3M086SBEA`), and core PCE prices excluding food and energy
+# (`PCEPILFE`).
+#
+# Following {cite:t}`lenzaPrimiceri2022`, unemployment enters in percentage points (`pp` in
+# panel titles), while the six other series enter as $100 \times \log$ (a one-unit change is
+# approximately 1%): payroll employment and the three price indices directly, and total and
+# services consumption after dividing by their respective price indices to remove inflation.
+# Ordering unemployment first in `var_names` fixes the recursive order for Cholesky
+# identification.
 
 # %%
 raw = pd.read_csv("data/post_march_2020.csv", index_col="date", parse_dates=True)
@@ -116,11 +112,12 @@ assert np.isfinite(model_df.to_numpy()).all(), "model panel contains non-finite 
 var_names = list(model_df.columns)
 
 # %% [markdown]
-# The next figure shows the panel around the pandemic. The March–May 2020 window
-# is shaded. The point of the whole exercise is visible at a glance: three
-# observations lie far outside the range of everything that came before.
+# From January 2015 to May 2020 (March–May 2020 shaded), the break stands out across the four
+# real-activity series: unemployment spikes to 14.8%, while payroll employment, real PCE, and
+# real PCE services fall 14.4%, 16.8%, and 18.3% from February to April; the three price indices
+# dip below trend.
 
-# %% mystnb={"image": {"alt": "3x3 panel of the seven series from 2015 onward with March-May 2020 shaded: the pandemic months lie far outside the prior range of every series."}} tags=["remove-input"]
+# %% mystnb={"image": {"alt": "3x3 grid of the seven transformed series from January 2015 to May 2020 with March–May 2020 shaded: unemployment spikes to 14.8%; employment, real PCE, and real PCE services drop below their 2015–2020 ranges; and the three price indices dip below their upward trend."}} tags=["remove-input"]
 labels = {
     "unemployment": "Unemployment [pp]",
     "employment": "Employment [100·log]",
@@ -153,13 +150,17 @@ fig.suptitle(
 # %% [markdown]
 # ## Fitting the pandemic VAR
 #
-# We fit a 13-lag conjugate VAR with the common-volatility break. `start` is the
-# position of March 2020 (the break date $t^\ast$) in the lag-trimmed sample. The
-# prior is `NIWPrior(select=True)`: a natural-conjugate Minnesota prior whose
-# tightness $\lambda$ is estimated rather than fixed. `PandemicBreak` adds the
-# three outbreak scales and the decay $\rho$; all four hyperparameters, together
-# with $\lambda$, are sampled by random-walk Metropolis around the
-# marginal-likelihood mode.
+# Reserving 13 initial lags leaves 365 estimation observations (January 1990 to May 2020),
+# placing March 2020 ($t^\ast$) at `start = 362`. Because a seven-variable VAR(13) estimates 92
+# parameters per equation (91 lag coefficients plus an intercept), shrinkage prevents
+# overfitting.
+#
+# `NIWPrior(select=True)` applies a natural-conjugate Minnesota prior with a Gamma hyperprior on
+# $\lambda$ (mode 0.2, standard deviation 0.4). `PandemicBreak(start=start)` adds Pareto(1, 1)
+# priors (support $\ge 1$) on the three outbreak scales and a Beta prior (mode 0.8, standard
+# deviation 0.2) on $\rho$. `ConjugateVAR.fit` maximises the marginal likelihood over all five
+# hyperparameters and retains 2,000 random-walk Metropolis draws after 2,000 warm-up iterations
+# (200 each under `IMPULSO_DOCS_CI=1`).
 
 # %%
 start = model_df.index[13:].get_loc(pd.Timestamp("2020-03-01"))
@@ -174,18 +175,16 @@ fitted = ConjugateVAR(
 ).fit(VARData.from_df(model_df, endog=var_names))
 
 # %% [markdown]
-# ### Figure 1 — the estimated volatility break
+# ### Figure 1: estimated volatility break
 #
-# The posteriors below reproduce Figure 1 of the paper. The three outbreak scales
-# are large: the residual standard deviation in March, April, and May 2020 is a
-# double-digit multiple of its normal value, which is exactly why a
-# constant-$\Sigma$ VAR is distorted by these months. Dashed reference lines mark
-# the scale modes reported in the paper (≈17, ≈70, ≈20). The decay $\rho$ is
-# shown with its Beta prior overlaid: three months of extreme data pin the scales
-# tightly but say little about the *speed* of the return to normal, so the $\rho$
-# posterior barely moves away from its prior.
+# Figure 1 reproduces the posterior hyperparameter histograms of {cite:t}`lenzaPrimiceri2022`.
+# Residual standard deviations in March–May 2020 reach double-digit multiples of pre-pandemic
+# levels, near the paper's dashed modes (≈17, ≈70, and ≈20), confirming why a homoscedastic VAR
+# distorts $\Sigma$. Because the sample ends in May 2020 ($t^\ast + 2$), no post-May
+# observation enters the likelihood; the posterior of $\rho$ tracks its dotted Beta prior and
+# governs volatility decay over the forecast horizon.
 
-# %% mystnb={"image": {"alt": "Histograms of the posterior tightness, three outbreak volatility scales, and decay: the scales are double-digit multiples while rho barely moves off its prior."}} tags=["remove-input"]
+# %% mystnb={"image": {"alt": "Five histograms showing posteriors for prior tightness lambda, the March, April, and May 2020 volatility scales, and decay rho: the three outbreak scales reach double-digit multiples near the paper's dashed modes (17, 70, and 20), while rho matches its overlaid dotted Beta prior."}} tags=["remove-input"]
 post = fitted.idata.posterior
 panels = ["lambda_", "s_march", "s_april", "s_may", "rho"]
 titles = {
@@ -234,11 +233,10 @@ fig.suptitle(
 # %% [markdown]
 # ## The drop-the-pandemic-data baseline
 #
-# The natural comparison is a VAR that never sees the pandemic. We refit the same
-# specification — same variables, same 13 lags, same conjugate prior — but stop
-# the sample at February 2020 and set `volatility=None`, so there is no break to
-# estimate. This is the "throw the months away" strategy, and it is the honest
-# alternative the paper argues against.
+# To benchmark the volatility-break model against dropping the outbreak, we refit the same
+# seven-variable, 13-lag `ConjugateVAR` with `NIWPrior(select=True)` on the 375 pre-pandemic
+# months ending February 2020 (362 lag-trimmed observations) and `volatility=None` for a
+# homoscedastic baseline.
 
 # %%
 base_df = model_df.loc[:"2020-02-01"]
@@ -253,22 +251,22 @@ fitted_base = ConjugateVAR(
 ).fit(VARData.from_df(base_df, endog=var_names))
 
 # %% [markdown]
-# ## Impulse responses: a summary statistic, not a structural shock
+# ## Impulse responses as a descriptive summary
 #
-# We identify both models with a Cholesky decomposition ordered as the columns
-# appear, unemployment first. For the pandemic model we read the impact matrix at
-# February 2020 — before the break, where the scale is one — so the response is
-# expressed in normal-time units rather than pandemic-inflated ones. The baseline
-# uses its single (constant) covariance.
+# An **impulse response** traces all seven series over future months after a
+# one-standard-deviation surprise (innovation) to one variable. We apply a **Cholesky
+# factorisation** of $\Sigma$ in `var_names` order (unemployment first): this lower-triangular
+# factor lets an unemployment innovation move downstream variables within the same month while
+# delaying feedback to unemployment until the next month. Evaluating the pandemic model's impact
+# matrix at `irf_at = 361` (February 2020, where $s_t = 1$) puts both fits on identical
+# normal-time units over 60 months (`horizon=60`).
 #
-# :::{admonition} Read these as descriptive, not causal
+# :::{admonition} Interpret Figure 2 as descriptive co-movement
 # :class: warning
-# A recursive ordering does not deliver a structurally interpretable
-# "unemployment shock" in this system. The lower-triangular factor is a
-# convenient basis for summarising co-movement, and that is all we claim here:
-# the responses describe how the variables typically move together following a
-# one-standard-deviation innovation to unemployment, following the paper's own
-# caveat against over-interpreting the recursive shock.
+# Ordering unemployment first summarises historical co-movement across the panel rather than
+# identifying a causal shock. Following {cite:t}`lenzaPrimiceri2022`, read Figure 2's pandemic
+# medians (with 68% and 95% credible bands) and drop-data medians as typical responses following
+# a one-standard-deviation unemployment surprise.
 # :::
 
 # %%
@@ -278,7 +276,7 @@ irf_at = model_df.index[13:].get_loc(pd.Timestamp("2020-02-01"))
 irf_pandemic = fitted.set_identification_strategy(chol).impulse_response(horizon=60, at=irf_at)
 irf_baseline = fitted_base.set_identification_strategy(chol).impulse_response(horizon=60)
 
-# %% mystnb={"image": {"alt": "3x3 grid of responses to an unemployment innovation: pandemic-model medians with 68% and 95% bands against the drop-the-data baseline's dashed medians."}} tags=["remove-input"]
+# %% mystnb={"image": {"alt": "3x3 grid of 60-month impulse responses to a one-standard-deviation unemployment innovation: pandemic-model posterior medians with 68% and 95% credible bands compared with the drop-data baseline's dashed medians."}} tags=["remove-input"]
 ip = irf_pandemic.idata.posterior_predictive["irf"].sel(shock="unemployment")
 ib = irf_baseline.idata.posterior_predictive["irf"].sel(shock="unemployment")
 med_p = ip.median(dim=("chain", "draw")).values
@@ -308,20 +306,17 @@ fig.suptitle(
 # %% [markdown]
 # ## A conditional forecast for the recovery
 #
-# The paper's headline application is a conditional forecast: fix the future path
-# of unemployment and ask what the model implies for consumption and prices. Both
-# models are seeded from the *same* history — the thirteen months ending in May
-# 2020 — and conditioned on the *same* imposed unemployment path. Only the
-# estimated coefficients $\beta$ and covariance $\Sigma$ differ between them, so
-# any difference in the forecasts is attributable to how each model treated the
-# pandemic observations, not to different inputs.
+# A **conditional forecast** pins one variable to an imposed path and projects the remaining six
+# through the VAR's correlated shocks. Both fits start from the 13 months ending May 2020 and
+# share the same 60-month unemployment trajectory (June 2020 to May 2025). Only posterior
+# coefficients, base covariance $\Sigma$, and forecast volatility scales $s_t$ differ, so any
+# gap between Figures 3 and 4 reflects how each model treats March–May 2020.
 #
-# We reconstruct a 60-month unemployment path from June 2020 to May 2025. From
-# May 2020's rate it interpolates (log-linearly) down to 9% by December 2020,
-# then to 7% by December 2021 — a slow-recovery profile in the spirit of the
-# mid-2020 consensus. After 2021 it follows a smooth exponential glide toward a
-# long-run 4%. That post-2021 tail is an **extrapolation**, not a Blue Chip
-# survey path.
+# From May 2020's 13.2% rate, unemployment falls log-linearly to 9% in December 2020 (month 7)
+# and 7% in December 2021 (month 19), echoing the mid-2020 consensus, then glides exponentially
+# towards a 4% asymptote from January 2022 onwards (reaching 4.5% in May 2025). Figures 3 and 4
+# show history from January 2019 onwards on matched per-panel y-axes, re-basing the six
+# `100·log` series to 100 in February 2020 while keeping unemployment in percentage points.
 
 # %%
 u_may = float(model_df["unemployment"].loc["2020-05-01"])
@@ -415,20 +410,19 @@ def plot_conditional(cf, suptitle):
     return fig
 
 
-# %% mystnb={"image": {"alt": "Fan chart of the pandemic VAR's conditional forecast: unemployment pinned to the recovery path; consumption and prices carry 68% and 95% bands."}} tags=["remove-input"]
+# %% mystnb={"image": {"alt": "Fan chart of the pandemic VAR's 60-month conditional forecast (June 2020 to May 2025): unemployment follows the imposed recovery path, while employment, real consumption, and price series carry 68% and 95% credible bands."}} tags=["remove-input"]
 plot_conditional(cf_pandemic, "Figure 3 — conditional forecast, pandemic VAR (common-volatility break)")
 
-# %% mystnb={"image": {"alt": "Fan chart of the drop-the-data baseline's conditional forecast on the same axis limits, with slightly narrower near-term bands than the pandemic model."}} tags=["remove-input"]
+# %% mystnb={"image": {"alt": "Fan chart of the drop-the-pandemic-data baseline's conditional forecast on the same axis limits, displaying narrower near-term 68% and 95% credible bands than the pandemic model."}} tags=["remove-input"]
 plot_conditional(cf_baseline, "Figure 4 — conditional forecast, drop-the-pandemic-data baseline")
 
 # %% [markdown]
-# ## The headline: how wide are the bands?
+# ## Comparing forecast uncertainty
 #
-# The clearest single number is the width of the 95% credible band for real total
-# consumption twelve months out (May 2021). The pandemic model keeps the outbreak
-# months but discounts them through the elevated-then-decaying volatility, so it
-# carries a little more residual uncertainty into the near-term forecast than the
-# model that simply deletes those months. The ratio below quantifies that gap.
+# Below we compute the 95% credible band width for real total PCE 12 months ahead (May 2021,
+# index `h12 = 11`) and the pandemic-to-baseline ratio. Retaining March–May 2020 and propagating
+# the decaying volatility scale $s_t$ across the forecast horizon keeps the pandemic model's
+# near-term band wider than the drop-data baseline's.
 
 # %%
 pce_idx = var_names.index("pce")
@@ -451,26 +445,25 @@ if not ci:
 # %% [markdown]
 # ## What was preserved, adapted, and left open
 #
-# **Preserved.** The economic content of {cite:t}`lenzaPrimiceri2022` carries over
-# intact: the seven-variable panel, 13 monthly lags, the natural-conjugate
-# Minnesota prior with an estimated tightness, and — the core idea — a single
-# common volatility scale that spikes in March–May 2020 and decays back to normal,
-# leaving the correlation structure of the shocks untouched.
+# ### Preserved
 #
-# **Adapted.** Two inputs differ from the original. The data are a current FRED
-# vintage rather than the 2020 real-time release, so the estimated scales sit near
-# but not on the paper's values. The conditioning path is reconstructed: a
-# consensus-style slow recovery through 2021, then a labelled extrapolation, in
-# place of the proprietary Blue Chip trajectory.
+# Scaling $\Sigma$ by $s_t^2$ absorbs March–May 2020's double-digit volatility spikes within
+# the conjugate framework of {cite:t}`lenzaPrimiceri2022`, preserving shock correlations while
+# carrying post-outbreak uncertainty into near-term forecasts.
 #
-# **Left open.** The Cholesky responses in Figure 2 are descriptive summaries, not
-# identified structural effects — a genuine structural analysis would need an
-# identification scheme the recursive ordering does not provide. And the decay
-# $\rho$ is essentially prior-driven: three months of pandemic data fix how large
-# the shocks were without pinning down how quickly volatility returns to normal.
-# A longer post-2020 sample would sharpen it.
+# ### Adapted
+#
+# We use a current FRED vintage instead of the real-time 2020 release and a reconstructed
+# unemployment path (extrapolated after December 2021) instead of the proprietary Blue Chip
+# consensus.
+#
+# ### Left open
+#
+# Causal impulse responses require structural identification (such as sign restrictions or
+# external instruments) beyond Figure 2's recursive Cholesky ordering, and pinning down the
+# decay rate $\rho$ requires extending the estimation sample beyond May 2020.
 #
 # ## References
 #
-# The work reproduced here is collected on the
+# Full bibliographic details for all cited works appear on the
 # [project bibliography](../references.md) page.

@@ -1,6 +1,6 @@
 [project]
 name = "impulso"
-version = "0.1.4"
+version = "0.2.0"
 description = "Bayesian Vector Autoregression (VAR) in Python."
 authors = [{ name = "Thomas Pinder", email = "tompinder@live.co.uk" }]
 readme = "README.md"
@@ -65,7 +65,6 @@ diagnostics = ["statsmodels>=0.14.6"]
 dev = [
     "pytest>=9.0.2",
     "prek>=0.3.4",
-    "tox-uv>=1.29.0",
     "ty>=0.0.14",
     "pytest-cov>=7.0.0",
     "ruff>=0.14.14",
@@ -116,7 +115,8 @@ python-version = "3.11"
 [tool.ty.rules]
 # ArviZ InferenceData and PyMC distributions use dynamic attributes
 # (__getattr__, symbolic ops) that static analysis cannot resolve.
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
 not-subscriptable = "ignore"
 # ArviZ 1 re-exports its public functions through a lazy module-level
 # __getattr__, so even names that always exist look conditional to ty.

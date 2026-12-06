@@ -156,39 +156,6 @@ jobs:
       - name: Run tests against the floors
         run: uv run --no-sync python -m pytest tests -m "not slow"
 
-  arviz-1-2-compat:
-    # The modern family is declared as `arviz>=1.1,<2`, so the lockfile alone
-    # does not prove that a specific later release still works. Downstream
-    # projects (notably pymc-marketing) track ArviZ 1.2+, so constrain this leg
-    # to it explicitly rather than inferring support from the broad range.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
-
-      - name: Set up the environment
-        uses: ./.github/actions/setup-python-env
-        with:
-          python-version: "3.12"
-
-      - name: Install with ArviZ constrained to >=1.2,<2
-        run: |
-          uv sync --python 3.12 --group dev --extra nutpie --extra diagnostics
-          uv pip install --python 3.12 "arviz>=1.2,<2"
-
-      - name: Assert the constrained version really is >=1.2,<2
-        run: |
-          uv run --no-sync python -c "
-          from importlib.metadata import version
-          v = tuple(int(p) for p in version('arviz').split('.')[:2])
-          assert (1, 2) <= v < (2, 0), f'expected arviz >=1.2,<2, got {version(\"arviz\")}'
-          print('arviz', version('arviz'))
-          "
-
-      - name: Run tests against ArviZ 1.2+
-        run: uv run --no-sync python -m pytest tests -m "not slow"
-
   wheel-install:
     # Editable installs resolve straight from the source tree, so they never
     # validate the published metadata — including the Python-marked PyMC/ArviZ
@@ -244,12 +211,6 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Pinned to the legacy stack: the tutorials still call ArviZ 0 APIs
-          # (plot_ppc, plot_trace, hdi_prob=, .extend()). Their migration is
-          # tracked separately; the API reference is generated from source,
-          # which is already dual-stack.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs
@@ -267,9 +228,9 @@ jobs:
           path: |
             docs/_build/.jupyter_cache
             docs/_build/.jupyter_cache_ci
-          key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: jupyter-cache-arviz1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            jupyter-cache-
+            jupyter-cache-arviz1-
 
       - name: Build documentation
         run: |
@@ -315,15 +276,65 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Same legacy pin as build-docs, for the same reason.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs
 
       - name: Check external links (no notebook execution)
         run: uv run --group docs sphinx-build -b linkcheck -D nb_execution_mode=off docs docs/_build/linkcheck
+
+  preview-docs:
+    # Uploads the PR's smoke render as a new, undeployed version of the
+    # `impulso-docs` Worker. It is served only at a per-PR Version URL on
+    # workers.dev; production changes only in deploy-docs. Fork and Dependabot
+    # PRs get no Cloudflare secrets, so they are skipped.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    needs: build-docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+    # Shows a "View deployment" link on the PR.
+    environment:
+      name: docs-preview
+      url: ${{ steps.upload.outputs.url }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the smoke render
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-smoke-render
+          path: docs/_build/html
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Upload a preview version to Cloudflare
+        id: upload
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          npx --yes wrangler@4.145.0 versions upload --config docs/wrangler.jsonc \
+            --preview-alias "pr-${{ github.event.pull_request.number }}"
+          url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
+          if [ -z "$url" ]; then
+            echo "::error::No Version URL returned. Version URLs are enabled by the first push-to-main deploy with preview_urls: true in docs/wrangler.jsonc."
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Docs preview (smoke render): $url" >> "$GITHUB_STEP_SUMMARY"
 
   deploy-docs:
     # Cloudflare serves the docs as the static assets of the `impulso-docs`

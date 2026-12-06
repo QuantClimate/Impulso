@@ -126,7 +126,7 @@ The conjugate Normal-Inverse-Wishart Minnesota prior consumed by `ConjugateVAR`,
 _Avoid_: conflating the two — different priors for different estimators.
 
 **Minnesota tightness (λ)**:
-The scalar controlling how hard all coefficients shrink toward the random-walk prior mean. Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
+The scalar controlling how hard all coefficients shrink toward the prior mean (a random walk unless `own_lag_mean` sets another mean for a variable's own first lag). Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
 _Avoid_: bare "shrinkage" (ambiguous with cross-variable shrinkage).
 
 **Contribution space (`exog_prior_scale`)**:
@@ -233,7 +233,7 @@ _Avoid_: "extra lags" without saying they are untested; "corrected for non-stati
 
 ## Conventions
 
-**Discriminator field on adapters**: adapters of the seams whose Protocol declares one — `VolatilityProcess`, `ErrorDistribution`, `SVDynamics`, plus the `ConjugateVolatility` base — declare their registry key as `name: Literal["x"] = "x"`, never `ClassVar`. `IdentificationScheme`, `Prior` and `Sampler` adapters carry no discriminator, because those Protocols do not declare one; they are selected by type or by an estimator-local registry instead. The Pydantic rationale and the class-level-access sharp edge are documented on `impulso._base`.
+**Discriminator field on adapters**: adapters of the seams whose Protocol declares one — `VolatilityProcess`, `ErrorDistribution`, `SVDynamics`, plus the `ConjugateVolatility` base — declare their registry key as `name: Literal["x"] = "x"`, never `ClassVar`. `IdentificationScheme`, `Prior` and `Sampler` adapters carry no discriminator, because those Protocols do not declare one; they are selected by type or by an estimator-local registry instead. The exception: the built-in priors `MinnesotaPrior` and `SVDefaultPrior` carry a `name` tag so a dumped prior records its type, and `VAR.prior` / `StochasticVolatility.prior` reject an untagged mapping rather than load a third-party prior's dump as a default built-in one. The Pydantic rationale and the class-level-access sharp edge are documented on `impulso._base`.
 
 **Scheme-prefixed diagnostic keys**: every key a scheme writes into its **identification diagnostics** names its scheme family in a prefix, so entries surfaced onto shared `attrs` can never collide with — or mislabel themselves as — another scheme's. The existing spellings are public behaviour and do not get tidied.
 

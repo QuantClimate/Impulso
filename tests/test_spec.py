@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from impulso._arviz_compat import make_idata
 from impulso._conjugate import ar1_residual_sd
@@ -57,6 +57,12 @@ class TestVARSpec:
     def test_rejects_max_lags_with_fixed(self):
         with pytest.raises(ValueError, match="max_lags is only valid"):
             VAR(lags=4, max_lags=12, prior="minnesota")
+
+    @pytest.mark.parametrize("bad", [0, -1])
+    def test_rejects_non_positive_max_lags(self, bad):
+        """0 used to be falsy-replaced by 12, silently searching lags 1-12."""
+        with pytest.raises(ValidationError):
+            VAR(lags="aic", max_lags=bad)
 
     def test_prior_string_resolves(self):
         spec = VAR(lags=2, prior="minnesota")
@@ -250,7 +256,7 @@ class TestVarFitWithSV:
         det_names = {v.name for v in model.deterministics}
 
         # Per-variable log-vol paths registered.
-        assert "v0_mu" in rv_names and "v1_mu" in rv_names
+        assert "v0_h0" in rv_names and "v1_h0" in rv_names
         assert "v0_sigma_eta" in rv_names and "v1_sigma_eta" in rv_names
         # Shared correlation factor.
         assert "R_chol" in det_names or "R_chol" in rv_names
@@ -575,6 +581,42 @@ class TestExogPriorWiredIntoModel:
             _captured_sigma(model, "B_exog"),
             _exog_prior_sigma(ar1_residual_sd(endog), exog[1:], 5.0),
         )
+
+
+class TestInterceptPriorScalesWithData:
+    """The intercept prior is `Normal(0, exog_prior_scale_i * sigma_i)`, not `Normal(0, 1)` in raw units."""
+
+    @staticmethod
+    def _levels_data() -> tuple[VARData, np.ndarray, np.ndarray]:
+        """VAR(1) with mean 1000, intercept 500 and own-lag 0.5, plus its OLS fit."""
+        rng = np.random.default_rng(0)
+        y = np.zeros((200, 2))
+        y[0] = 1000.0
+        for t in range(1, 200):
+            y[t] = 500.0 + 0.5 * y[t - 1] + 5.0 * rng.standard_normal(2)
+        data = VARData(endog=y, endog_names=["a", "b"], index=pd.date_range("2000-01-01", periods=200, freq="MS"))
+        coef = np.linalg.lstsq(np.column_stack([np.ones(199), y[:-1]]), y[1:], rcond=None)[0]
+        return data, coef[0], coef[1:].T
+
+    def test_sd_matches_the_formula(self):
+        data, _, _ = self._levels_data()
+        model, _ = VAR(lags=1, exog_prior_scale=(2.0, 50.0))._build_pymc_model(data)
+        expected = np.array([2.0, 50.0]) * ar1_residual_sd(data.endog)
+        np.testing.assert_allclose(_captured_sigma(model, "intercept"), expected)
+
+    def test_levels_data_does_not_pin_the_intercept_to_zero(self):
+        """The old unit prior made a zero intercept with a unit root beat the OLS fit.
+
+        Compared on the joint log density, not `find_MAP`: the intercept and
+        own lag lie on a ridge (corr ~ -1 at level 1000) the optimisers cannot
+        walk along, so MAP stays at its start whatever the prior.
+        """
+        data, c_ols, b_ols = self._levels_data()
+        model, _ = VAR(lags=1)._build_pymc_model(data)
+        logp, start = model.compile_logp(), model.initial_point()
+        at_ols = logp({**start, "intercept": c_ols, "B": b_ols})
+        at_zero_intercept = logp({**start, "intercept": np.zeros(2), "B": 0.9995 * np.eye(2)})
+        assert at_ols > at_zero_intercept
 
 
 class TestMinnesotaPriorSigmaWiredIntoModel:
@@ -1098,9 +1140,40 @@ class TestVARSpecRoundTrip:
             pytest.param(
                 {"volatility": StochasticVolatility(prior=SVDefaultPrior())}, id="volatility_sv_nested_prior_object"
             ),
+            pytest.param(
+                {"volatility": StochasticVolatility(prior=SVDefaultPrior(mu_scale=3.0, phi_a=10.0))},
+                id="volatility_sv_nested_prior_object_custom",
+            ),
         ],
     )
     def test_round_trips_through_model_dump(self, kwargs):
         spec = VAR(lags=2, **kwargs)
         assert VAR.model_validate(spec.model_dump()) == spec
         assert VAR.model_validate(spec.model_dump(mode="json")) == spec
+
+    def test_custom_prior_payload_fails_loudly_instead_of_reloading_as_minnesota(self):
+        """#379: a third-party pydantic prior used to reload as a default `MinnesotaPrior`."""
+
+        class FlatPrior(BaseModel):
+            scale: float = 10.0
+
+            def build_priors(self, n_vars, n_lags, *, sigma):
+                k = n_vars * n_lags
+                return {"B_mu": np.zeros((n_vars, k)), "B_sigma": np.full((n_vars, k), self.scale)}
+
+        payload = VAR(lags=1, prior=FlatPrior()).model_dump(mode="json")
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate(payload)
+
+    def test_untagged_minnesota_shaped_payload_is_rejected(self):
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate({"lags": 1, "prior": {"tightness": 0.2}})
+
+    def test_unknown_prior_tag_is_rejected(self):
+        with pytest.raises(ValidationError):
+            VAR.model_validate({"lags": 1, "prior": {"name": "flat", "scale": 10.0}})
+
+    def test_untagged_sv_prior_payload_is_rejected(self):
+        payload = {"lags": 1, "volatility": {"name": "sv", "prior": {"mu_scale": 5.0}}}
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate(payload)

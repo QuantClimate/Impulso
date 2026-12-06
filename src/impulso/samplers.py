@@ -1,6 +1,7 @@
 """Sampler specifications for posterior inference."""
 
 import os
+from importlib.metadata import version
 from typing import Literal
 
 import numpy as np
@@ -9,6 +10,9 @@ from pydantic import Field
 
 from impulso._arviz_compat import InferenceDataLike, get_group_dataset
 from impulso._base import ImpulsoModel
+
+# PyMC 6 renamed `nuts_sampler_kwargs` to `nuts`; PyMC 5's external backends (nutpie) only read the old name.
+_NUTS_KWARGS_NAME = "nuts" if int(version("pymc").split(".")[0]) >= 6 else "nuts_sampler_kwargs"
 
 
 def _raise_on_incomplete_draws(idata: InferenceDataLike, expected_draws: int) -> None:
@@ -109,7 +113,8 @@ class NUTSSampler(ImpulsoModel):
         progressbar: Show the sampler progress bar. Defaults to True, but off
             during documentation builds (``IMPULSO_DOCS_BUILD=1``).
         nuts_sampler_kwargs: Extra keyword arguments forwarded verbatim to
-            the NUTS backend (`pm.sample(nuts_sampler_kwargs=...)`). Useful
+            the NUTS backend (`pm.sample(nuts=...)` on PyMC 6,
+            `pm.sample(nuts_sampler_kwargs=...)` on PyMC 5). Useful
             for backend-specific adaptation options — e.g. nutpie's
             `low_rank_modified_mass_matrix=True`, which handles the
             ill-conditioned posteriors that arise in large VARs with many
@@ -134,7 +139,11 @@ class NUTSSampler(ImpulsoModel):
             model: A fully specified PyMC model.
 
         Returns:
-            ArviZ InferenceData with posterior and log_likelihood groups.
+            ArviZ InferenceData with posterior and log_likelihood groups. The
+            log_likelihood group is computed after sampling, so every backend
+            delivers it; it holds one variable per observed random variable
+            and is absent when the model has none (a `pm.Potential`
+            likelihood).
 
         Raises:
             RuntimeError: If the returned posterior is incomplete — an
@@ -151,8 +160,11 @@ class NUTSSampler(ImpulsoModel):
                 random_seed=self.random_seed,
                 nuts_sampler=self.nuts_sampler,
                 progressbar=self.progressbar,
-                nuts_sampler_kwargs=self.nuts_sampler_kwargs or {},
-                idata_kwargs={"log_likelihood": True},
+                # A copy: PyMC 6 merges `target_accept` into the `nuts` dict in place.
+                **{_NUTS_KWARGS_NAME: dict(self.nuts_sampler_kwargs or {})},
             )
         _raise_on_incomplete_draws(idata, self.draws)
+        # Post hoc so every backend gets the group: nutpie on PyMC 5 ignores `idata_kwargs`, PyMC 6 deprecates it.
+        if model.observed_RVs:
+            pm.compute_log_likelihood(idata, model=model, progressbar=False)
         return idata

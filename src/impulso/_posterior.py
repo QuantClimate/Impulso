@@ -77,21 +77,31 @@ def posterior_dataset(idata: InferenceDataLike) -> xr.Dataset:
     return get_group_dataset(idata, "posterior")
 
 
+def _canonical_values(da: xr.DataArray, *dims: str) -> np.ndarray:
+    """`da.values` with the named `dims` moved into canonical order.
+
+    A hand-built posterior may store its dims in any order; every reader
+    indexes positionally, so realign by name here. Dims `da` lacks are
+    ignored and trusted positionally.
+    """
+    return da.transpose(*dims, ..., missing_dims="ignore").values
+
+
 def coefficient_draws(posterior: xr.Dataset) -> np.ndarray:
     """`B` draws, `(chain, draw, n, n*p)` with lag-major coefficient columns."""
-    return posterior[COEFFICIENTS].values
+    return _canonical_values(posterior[COEFFICIENTS], "chain", "draw", "var", "coeff")
 
 
 def intercept_draws(posterior: xr.Dataset) -> np.ndarray:
     """`intercept` draws, `(chain, draw, n)`."""
-    return posterior[INTERCEPT].values
+    return _canonical_values(posterior[INTERCEPT], "chain", "draw", "var")
 
 
 def exog_coefficient_draws(posterior: xr.Dataset) -> np.ndarray | None:
     """`B_exog` draws, `(chain, draw, n, n_exog)`, or `None` when absent."""
     if EXOG_COEFFICIENTS not in posterior:
         return None
-    return posterior[EXOG_COEFFICIENTS].values
+    return _canonical_values(posterior[EXOG_COEFFICIENTS], "chain", "draw", "var", "exog")
 
 
 def has_exog_block(posterior: xr.Dataset) -> bool:

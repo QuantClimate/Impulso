@@ -6,7 +6,7 @@ coefficient and covariance posterior is available in closed form and no PyMC
 model is ever built; Monte Carlo is reserved for the single low-dimensional
 Minnesota tightness hyperparameter, which the data selects by marginal
 likelihood {cite:p}`giannoneLenzaPrimiceri2015`. Prefer it over the
-NUTS-sampled `VAR` when the system is large, when the fit has to be repeated
+`VAR` sampled with the No-U-Turn Sampler (NUTS) when the system is large, when the fit has to be repeated
 many times (rolling windows, real-time exercises), or when the closed-form
 marginal likelihood is itself the quantity of interest. Stay on `VAR` when you
 need per-equation own/cross shrinkage asymmetry, stochastic volatility, or a

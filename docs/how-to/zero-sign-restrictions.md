@@ -1,10 +1,10 @@
 # Combining Zero and Sign Restrictions
 
-`ZeroSignRestriction` imposes exact zeros on the impact matrix alongside sign restrictions on impulse responses. Use it when part of your identification rests on a timing or exclusion argument you can defend outright, and the rest on the direction a response should take.
+`ZeroSignRestriction` combines exact zeros on the impact matrix (contemporaneous responses) with sign restrictions on impulse responses. Use it when timing or physical lags rule out an immediate response while theory pins down only the sign of others.
 
 ## A worked example
 
-Take a three-variable system: a temperature anomaly, a measure of economic activity, and emissions. Economic activity moves emissions immediately, and emissions eventually move temperature, but the thermal inertia of the ocean means an activity shock cannot register in this year's temperature anomaly. That is a zero, not a sign.
+Consider a three-variable annual system: temperature anomaly (departure from a baseline), economic activity, and emissions. Activity moves emissions within the year, and emissions drive warming over longer horizons, yet ocean thermal inertia keeps an activity shock from affecting contemporaneous temperature. That lag justifies a zero restriction on impact.
 
 ```python
 from impulso.identification import ZeroSignRestriction
@@ -31,32 +31,32 @@ irf = identified.impulse_response(horizon=20)
 
 ## Specifying restrictions
 
-- `shock_names` fixes the column order of the returned structural matrix. Name fewer shocks than you have variables and the rest are labelled `unidentified_1`, `unidentified_2`, ... — those columns carry no restrictions and are rotation-arbitrary, so `fevd()` masks their shares.
-- `zero_restrictions` maps a variable to the shocks that do not move it on impact. Zeros bind at horizon 0 only; long-run zeros are not supported.
-- `sign_restrictions` uses the same format as `SignRestriction`: variable → shock → `"+"` or `"-"`.
-- `restriction_horizon=H` imposes the *signs* at horizons `0..H`. The zeros stay at impact.
+- `shock_names`: sets the column order of the structural impact matrix. Naming fewer than $n$ shocks in an $n$-variable VAR labels the rest `unidentified_1`, `unidentified_2`, ...; because those unrestricted columns are identified only up to rotation, `fevd()` masks their forecast error variance shares.
+- `zero_restrictions`: maps each variable to the shocks that leave it unchanged on impact (horizon 0 only); for cumulative long-run zeros, use `LongRunRestriction`.
+- `sign_restrictions`: uses the same dictionary format as `SignRestriction` (variable → shock → `"+"` or `"-"`).
+- `restriction_horizon=H`: enforces sign restrictions across horizons `0` to `H` (default `0`), while zeros stay at impact.
 
-A cell cannot be restricted to zero and to a sign at once — that is a contradiction at horizon 0, and construction fails with a `ValueError`.
+Assigning both a zero and a sign restriction to the same variable–shock pair contradicts horizon 0 and raises a `ValueError` on construction.
 
-## How many zeros are admissible
+## Admissible zero counts
 
-Sort the shocks by how many zeros they carry, most first. The shock in position `j` may carry at most `n - j` zeros. Break that and identification is impossible for *any* orthogonal matrix, so `identify()` raises before sampling starts rather than burning through rotations. At the limit — `n - 1`, `n - 2`, ..., `0` — the zeros exactly identify the system and reproduce the Cholesky factor.
+For an $n$-variable VAR, sort shocks by zero count descending, indexed $j = 1, \dots, n$. Shock $j$ may carry at most $n - j$ zeros. Exceeding that bound leaves no admissible orthogonal matrix, so `identify()` raises a `ValueError` before sampling. At the bound ($n - 1, n - 2, \dots, 0$), the zeros exactly identify the system and reproduce the Cholesky factor up to column signs.
 
 ## When draws fail
 
-A draw fails when no candidate satisfies the sign restrictions within `n_rotations` attempts.
+A draw fails when no candidate satisfies the sign restrictions within `n_rotations` attempts (default `1000`).
 
-:::{admonition} Failed draws become NaN, not Cholesky
+:::{admonition} Failed draws become NaN
 :class: warning
-`ZeroSignRestriction` fills failed draws with `NaN` and warns once with the count and fraction. It deliberately does **not** fall back to the unrotated factor the way `SignRestriction` does: that fallback would silently break the zero restrictions, which are the whole point of the scheme.
+`ZeroSignRestriction` fills failed draws with `NaN` and warns once with the count and fraction. Neither `ZeroSignRestriction` nor `SignRestriction` (which delegates to it) falls back to the unrotated Cholesky factor, which would silently violate the identifying restrictions.
 
-`NaN` draws propagate into impulse-response and variance-decomposition summaries and are rejected by the scenario methods, so treat a non-trivial failure fraction as a result to act on, not a warning to suppress. Raise `n_rotations`, relax the signs, or set `on_failure="raise"` to stop at the first failure.
+`NaN` draws propagate into impulse-response and variance-decomposition summaries, and scenario methods reject them. Act on any appreciable failure fraction: raise `n_rotations`, relax the sign restrictions, or set `on_failure="raise"` to halt at the first failure.
 :::
 
 ## Tuning
 
-- Each unpinned column sign is effectively a coin flip, so a scheme with `k` sign-restricted shocks accepts roughly one candidate in `2**k` even when the restrictions are otherwise easy. Budget `n_rotations` accordingly.
-- Read the acceptance rate off the shock matrix:
+- Each shock column's sign is drawn at random, so restricting $k$ shocks accepts roughly 1 in $2^k$ candidates from sign flips alone. Set `n_rotations` well above $2^k$.
+- Inspect identification diagnostics on the shock matrix:
 
   ```python
   attrs = identified.shock_matrix().attrs
@@ -65,10 +65,10 @@ A draw fails when no candidate satisfies the sign restrictions within `n_rotatio
   attrs["zero_sign_max_zero_violation"]  # largest |zero cell|, expect ~1e-14
   ```
 
-- Set `random_seed` for reproducibility.
-- Naming a shock without giving it any sign restriction leaves its column sign unidentified, so posterior summaries average over both directions. Impulso warns when this happens.
+- Set `random_seed` for reproducible rotations.
+- Naming a shock without a sign restriction leaves its column sign unidentified, so posterior summaries mix both directions; Impulso warns at construction.
 
 :::{admonition} Draws are unweighted
 :class: note
-No importance weight corrects for the volume element of the zero-restricted manifold, so set-identified results are not the uniform-conditional prior of Arias, Rubio-Ramírez and Waggoner (2018). See [the identification explanation](../explanation/identification.md) for what this does and does not affect.
+Impulso keeps accepted draws without importance weights for the volume element of the zero-restricted manifold. Under set identification (multiple admissible rotations), the draws therefore differ from the uniform-conditional prior of Arias, Rubio-Ramírez, and Waggoner (2018). See [the identification explanation](../explanation/identification.md) for the regimes affected.
 :::

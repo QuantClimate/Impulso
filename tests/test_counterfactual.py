@@ -373,6 +373,13 @@ class TestDisplaySlice:
         np.testing.assert_array_equal(sub["counterfactual"].values, full["counterfactual"].values[:, :, 50:121])
         np.testing.assert_array_equal(sub["actual"].values, full["actual"].values[50:121])
 
+    @pytest.mark.parametrize("window", ["inverted", "before_sample"])
+    def test_empty_window_errors(self, identified_2v, var_data_2v, window):
+        idx = var_data_2v.index[1:]
+        start, end = (idx[50], idx[20]) if window == "inverted" else (None, var_data_2v.index[0])
+        with pytest.raises(ValueError, match="empty output window"):
+            identified_2v.counterfactual(shocks=[], start=start, end=end)
+
 
 class TestResultSurface:
     def test_median_shape_and_labels(self, identified_2v, var_data_2v):

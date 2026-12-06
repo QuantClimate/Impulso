@@ -1,10 +1,10 @@
 # Using Sign Restrictions
 
-Sign restrictions identify structural shocks by imposing qualitative constraints on the impact matrix, rather than a recursive ordering.
+Sign restrictions identify structural shocks by constraining the sign of impact responses rather than imposing a recursive Cholesky ordering. For each posterior draw, `SignRestriction` tests random orthogonal rotations of the residual covariance factor and keeps the first match.
 
 ## Define restrictions
 
-Specify which direction each variable should respond to each named shock:
+Map each variable to its impact signs by shock:
 
 ```python
 from impulso.identification import SignRestriction
@@ -19,9 +19,9 @@ scheme = SignRestriction(
 )
 ```
 
-- `"+"` means the variable must increase on impact
-- `"-"` means the variable must decrease on impact
-- Omitted entries are unrestricted
+- `"+"`: the variable rises on impact.
+- `"-"`: the variable falls on impact.
+- Omitted pairs remain unrestricted.
 
 ## Apply to a fitted model
 
@@ -32,9 +32,7 @@ irf = identified.impulse_response(horizon=20)
 
 :::{admonition} Practical tuning advice
 :class: tip
-- More restrictions = fewer valid rotations found per draw. If
-  identification is too tight, consider relaxing some constraints.
-- Increase `n_rotations` if many draws fail to find a valid rotation
-  (the default fallback is plain Cholesky).
-- Set `random_seed` for reproducibility.
+- Tighter restrictions lower the rotation acceptance rate; if draws fail to identify, relax the least certain signs.
+- Raise `n_rotations` (default `1000`) when draws exhaust the budget; failed draws become `NaN`, and a warning reports their count and fraction.
+- Set `random_seed` for reproducible rotations.
 :::

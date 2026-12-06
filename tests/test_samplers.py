@@ -51,8 +51,7 @@ class TestIncompleteDrawGuard:
         import pymc as pm
 
         monkeypatch.setattr(pm, "sample", lambda *args, **kwargs: idata)
-        with pm.Model():
-            return NUTSSampler(draws=50, chains=2).sample(pm.Model())
+        return NUTSSampler(draws=50, chains=2).sample(pm.Model())
 
     def test_nan_padded_chain_raises(self, monkeypatch):
         idata = _synthetic_idata(nan_pad_chain=1)
@@ -138,3 +137,79 @@ class TestNUTSSampler:
     def test_rejects_invalid_nuts_sampler(self):
         with pytest.raises(ValidationError):
             NUTSSampler(nuts_sampler="invalid")
+
+
+def _observed_model():
+    """One free variable `x` and one observed variable `y`."""
+    import pymc as pm
+
+    with pm.Model() as model:
+        x = pm.Normal("x")
+        pm.Normal("y", mu=x, sigma=1.0, observed=np.zeros(3))
+    return model
+
+
+class TestSampleArguments:
+    """`NUTSSampler.sample` must deliver `log_likelihood` on every backend without deprecated `pm.sample` kwargs."""
+
+    @staticmethod
+    def _fake_sample(monkeypatch):
+        """Replace `pm.sample` with a stub returning a clean posterior for `_observed_model`; return its kwargs."""
+        import pymc as pm
+
+        calls = {}
+
+        def fake(*args, **kwargs):
+            calls.update(kwargs)
+            posterior = xr.Dataset({"x": (("chain", "draw"), np.random.default_rng(0).normal(size=(2, 50)))})
+            return make_idata(posterior=posterior)
+
+        monkeypatch.setattr(pm, "sample", fake)
+        return calls
+
+    def test_log_likelihood_computed_regardless_of_backend(self, monkeypatch):
+        """nutpie on PyMC 5 ignores `idata_kwargs`; the group must come from the sampler itself."""
+        from impulso._arviz_compat import get_group_dataset
+
+        self._fake_sample(monkeypatch)
+        idata = NUTSSampler(draws=50, chains=2, nuts_sampler="nutpie").sample(_observed_model())
+        log_lik = get_group_dataset(idata, "log_likelihood")
+        assert log_lik["y"].shape == (2, 50, 3)
+
+    def test_potential_likelihood_gets_no_log_likelihood_group(self, monkeypatch):
+        """A `pm.Potential` likelihood has no observed RV, so there is nothing to compute (and no crash)."""
+        import pymc as pm
+
+        with pm.Model() as model:
+            x = pm.Normal("x")
+            pm.Potential("obs", -(x**2))
+        self._fake_sample(monkeypatch)
+        idata = NUTSSampler(draws=50, chains=2).sample(model)
+        assert "log_likelihood" not in idata
+
+    def test_no_deprecated_kwargs_and_backend_kwargs_forwarded(self, monkeypatch):
+        import pymc as pm
+
+        calls = self._fake_sample(monkeypatch)
+        user_kwargs = {"low_rank_modified_mass_matrix": True}
+        NUTSSampler(draws=50, chains=2, nuts_sampler_kwargs=user_kwargs).sample(_observed_model())
+
+        assert "idata_kwargs" not in calls
+        key = "nuts" if int(pm.__version__.split(".")[0]) >= 6 else "nuts_sampler_kwargs"
+        assert calls[key] == user_kwargs
+        assert calls[key] is not user_kwargs  # PyMC 6 merges target_accept into `nuts` in place
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", ["pymc", "nutpie"])
+def test_real_sampling_has_log_likelihood_and_no_future_warnings(backend):
+    """End-to-end: tiny real run, deprecated `pm.sample` kwargs would raise via the warnings filter."""
+    import warnings
+
+    from impulso._arviz_compat import get_group_dataset
+
+    sampler = NUTSSampler(draws=20, tune=20, chains=2, cores=1, random_seed=0, nuts_sampler=backend, progressbar=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        idata = sampler.sample(_observed_model())
+    assert "y" in get_group_dataset(idata, "log_likelihood")

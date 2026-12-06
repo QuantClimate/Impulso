@@ -193,6 +193,15 @@ html_theme_options = {
     "nav_links": [
         {"title": "PyPI", "url": "https://pypi.org/project/impulso"},
     ],
+    # -- Sidebar (global toc) shape, as in GPJax ------------------------------
+    # shibuya renders the sidebar with `toctree(maxdepth=theme_toctree_maxdepth)`,
+    # and any non-zero value there overrides the `:maxdepth:` on each toctree in
+    # index.md (so the autosummary stubs under the API pages would leak into the
+    # sidebar). 0 hands depth control back to the per-toctree `:maxdepth:`.
+    "toctree_maxdepth": 0,
+    # Open every level-1 entry, so each caption group lists its pages flat
+    # instead of hiding them behind a chevron.
+    "globaltoc_expand_depth": 1,
 }
 html_context = {
     "github_user": "QuantClimate",

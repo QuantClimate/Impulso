@@ -4,8 +4,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import xarray as xr
+from pydantic import model_validator
 
 from impulso._base import ImpulsoModel
+from impulso.identification._shared import ordering_permutation, validate_ordering
 
 if TYPE_CHECKING:
     from impulso.data import VARData
@@ -23,6 +25,12 @@ class Cholesky(ImpulsoModel):
     """
 
     ordering: list[str]
+
+    @model_validator(mode="after")
+    def _validate_ordering(self) -> "Cholesky":
+        """Reject an empty ordering or one with duplicate names."""
+        validate_ordering(self.ordering)
+        return self
 
     def identify(
         self,
@@ -61,6 +69,10 @@ class Cholesky(ImpulsoModel):
             `self.ordering`. Triangularity therefore holds in the *ordering*
             row coordinates: permuting the rows by `self.ordering` recovers
             an exactly lower-triangular factor with a positive diagonal.
+
+        Raises:
+            ValueError: If `ordering` does not name exactly the variables in
+                `var_names`.
         """
         del posterior, data, n_lags  # unused
 
@@ -68,7 +80,7 @@ class Cholesky(ImpulsoModel):
         if list(self.ordering) == list(var_names):
             return L
 
-        perm = np.array([var_names.index(v) for v in self.ordering])
+        perm = ordering_permutation(self.ordering, var_names)
         inv = np.argsort(perm)
 
         # (Pi L)(Pi L).T = Pi Sigma Pi.T, so any lower-triangular factor of
