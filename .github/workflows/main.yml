@@ -211,12 +211,6 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Pinned to the legacy stack: the tutorials still call ArviZ 0 APIs
-          # (plot_ppc, plot_trace, hdi_prob=, .extend()). Their migration is
-          # tracked separately; the API reference is generated from source,
-          # which is already dual-stack.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs
@@ -282,9 +276,6 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Same legacy pin as build-docs, for the same reason.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs

@@ -205,7 +205,13 @@ spec = VAR(lags=3, prior="minnesota")
 
 # %% mystnb={"image": {"alt": "Prior predictive check for the funds rate: 50 prior draws form a wide band that comfortably contains the observed density."}}
 prior = spec.prior_predictive(data, draws=500, random_seed=0)
-axes = az.plot_ppc(prior, group="prior", num_pp_samples=50, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(
+    prior,
+    group="prior_predictive",
+    num_samples=50,
+    coords={"var": ["rate"]},
+    visuals={"observed_dist": {}},  # ArviZ omits the observed overlay on prior checks by default
+)
 
 # %% [markdown]
 # The pooled density for the funds rate shows the prior band comfortably containing the
@@ -316,7 +322,7 @@ flagged.sort_values("r_hat", ascending=False).head(8)
 # indistinguishable noise:
 
 # %% mystnb={"image": {"alt": "Trace plots for two prices-equation coefficients: chains disagree on location and wander slowly, the visual signature of poor mixing."}}
-az.plot_trace(
+az.plot_trace_dist(
     fitted.idata,
     var_names=["B"],
     coords={"var": ["prices"], "coeff": ["L1.prices", "L2.prices"]},
@@ -411,11 +417,11 @@ az.plot_rank(
 # check replicates the estimation sample from the posterior and compares the replicates with
 # what actually happened ({cite:t}`gelmanMengStern1996`). Each replicate is one-step-ahead
 # conditioned on the observed lags — the standard predictive object for a conditional model,
-# and the one `az.plot_ppc` expects:
+# and the one `az.plot_ppc_dist` expects:
 
 # %% mystnb={"image": {"alt": "Posterior predictive check for the funds rate: replicate densities track the observed density closely."}}
 ppc = fitted.posterior_predictive(seed=0)
-axes = az.plot_ppc(ppc, num_pp_samples=100, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(ppc, num_samples=100, coords={"var": ["rate"]})
 
 # %% [markdown]
 # The replicate densities track the observed density closely — compare with the prior
@@ -468,9 +474,9 @@ _ = plotting.serif_title("Posterior predictive check, one-step-ahead", axes[0])
 # | When | Question | Tool |
 # | --- | --- | --- |
 # | Before specifying | Levels or differences? Shared trends? | `adf_test`, `kpss_test`, `integration_order`, `johansen_test` |
-# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc(group="prior")` |
-# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace`, `az.plot_rank`, `az.plot_energy` |
-# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc`, quantile coverage |
+# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc_dist(group="prior_predictive")` |
+# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace_dist`, `az.plot_rank`, `az.plot_energy` |
+# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc_dist`, quantile coverage |
 #
 # None of these checks proves the model right; each can prove it wrong cheaply. Run all four
 # before you forecast, identify shocks, or hand results to anyone.
