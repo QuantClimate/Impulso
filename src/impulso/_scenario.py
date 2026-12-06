@@ -231,14 +231,21 @@ def resolve_output_window(
 ) -> tuple[int, int]:
     """Slice bounds for restricting a *returned* in-sample window.
 
-    Deliberately lenient where the edit-window resolver
-    (`_resolve_window`) raises: output slicing is presentation, not a
-    model statement, so an empty window yields an empty result and
-    out-of-range bounds clamp silently. Shared by
+    Out-of-range bounds clamp silently (output slicing is presentation,
+    not a model statement), but a window that selects no periods raises
+    rather than returning an empty result. Shared by
     `historical_decomposition` and `counterfactual`.
+
+    Raises:
+        ValueError: If the window resolves to zero periods.
     """
     t0 = int(index.searchsorted(start)) if start is not None else 0
     t1 = int(index.searchsorted(end, side="right")) if end is not None else len(index)
+    if t1 <= t0:
+        raise ValueError(
+            f"start={start}, end={end} select an empty output window "
+            f"against the sample {index[0]}..{index[-1]} (after lag trimming)."
+        )
     return t0, t1
 
 

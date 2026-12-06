@@ -143,6 +143,13 @@ class TestWindowing:
         np.testing.assert_array_equal(sub["hd"].values, full["hd"].values[:, :, 50:121])
         np.testing.assert_array_equal(sub["baseline"].values, full["baseline"].values[:, :, 50:121])
 
+    @pytest.mark.parametrize("window", ["inverted", "after_sample"])
+    def test_empty_window_errors(self, identified_2v, var_data_2v, window):
+        idx = var_data_2v.index[1:]
+        start, end = (idx[50], idx[20]) if window == "inverted" else (idx[-1] + pd.offsets.QuarterBegin(4), None)
+        with pytest.raises(ValueError, match="empty output window"):
+            identified_2v.historical_decomposition(start=start, end=end)
+
 
 class _TimeVaryingVol:
     """Fake volatility process with a deterministically time-varying L_t.
