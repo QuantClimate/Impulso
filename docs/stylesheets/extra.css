@@ -149,3 +149,29 @@ button:focus-visible {
     outline: 2px solid var(--accent-9);
     outline-offset: 2px;
 }
+
+/* Tighter list spacing. shibuya puts a .5em top and bottom margin on every
+   list item and a .85rem margin on the paragraph that docutils wraps around
+   each item of a compact (`.simple`) list; the two margins collapse to a
+   ~14px gap between items, on top of the 1.75 line height. These rules cut
+   the item margin to .2em, drop the paragraph margin, and shrink the margin
+   around a nested list to match. Lists whose items hold several paragraphs
+   keep the theme's paragraph spacing inside each item. */
+.yue li {
+    margin-top: .2em;
+    margin-bottom: .2em;
+}
+
+.yue ul.simple p,
+.yue ol.simple p {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.yue ul ul,
+.yue ul ol,
+.yue ol ul,
+.yue ol ol {
+    margin-top: .2em;
+    margin-bottom: .2em;
+}
