@@ -1,6 +1,7 @@
 # How-To Guides
 
-Practical recipes for solving specific problems with Impulso.
+These guides cover data preparation, model specification, diagnostic checks, and structural
+identification in Impulso.
 
 ```{toctree}
 :maxdepth: 1

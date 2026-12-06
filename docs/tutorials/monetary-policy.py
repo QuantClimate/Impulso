@@ -14,22 +14,49 @@
 
 # %% [markdown]
 # # Identification in structural VARs: Cholesky vs sign restrictions
-# ## A case study using U.S. monetary policy data
 #
-# The US Federal funds rate determines the overnight interest rate at which banks lend to each other, and it is the primary lever the U.S. central bank uses to influence the economy. In October 1979, Paul Volcker’s Federal Reserve raised the federal funds rate from 11% to over 17% in a matter of weeks. Industrial production fell. Unemployment rose. Inflation, eventually, came down. Most macroeconomists agree on this basic narrative: the Fed tightened, and the economy contracted.
+# The US federal funds rate is the overnight interest rate at which banks lend reserves to each
+# other and the Federal Reserve's main policy lever. Under Chair Paul Volcker, the Federal
+# Reserve lifted the effective federal funds rate from 11.4% in September 1979 to 17.6% by April
+# 1980, peaking at 19.1% in June 1981. Industrial production fell, unemployment rose, and
+# inflation subsided. Economists agree on the broad sequence: the Fed tightened policy and the
+# economy contracted.
 #
-# But suppose you did not know the history and only had the data. You would see that output, prices, and interest rates move together over time. You would not know *why*. Did the Fed raise rates, causing output to fall? Or did output fall for other reasons, prompting the Fed to respond? The raw correlations are consistent with both stories, and with many others.
+# Raw time series mix cause with reaction. Output, prices, and interest rates move together, and
+# those correlations fit competing stories: did a rate hike depress output, or did falling output
+# prompt the Fed to cut rates?
 #
-# A vector autoregression (VAR) captures these co-movements in a system of linear equations, where each variable depends on its own past and the past of the other variables. The residuals from this system tell you what is left after accounting for predictable dynamics. But those residuals are correlated across equations. Disentangling them into economically meaningful shocks e.g., a monetary policy shock, requires additional assumptions beyond what the data can provide. In structural equation modelling we say that the reduced-form residuals are mixtures of latent orthogonal shocks, and recovering those shocks requires restrictions that the data alone cannot supply. This is the identification problem, and how you solve it determines what you conclude. In this notebook we'll present and compare two identification strategies - the Cholesky decomposition and the sign restriction.
+# A **vector autoregression** (VAR) models these co-movements as a linear system in which each
+# variable depends on recent past values of all variables. Its **reduced-form residuals** capture
+# the unpredictable component of each series, yet stay correlated across equations. Separating
+# correlated residuals into orthogonal, causally interpretable **structural shocks** (such as an
+# unexpected monetary tightening) requires restrictions beyond the data. Choosing those
+# restrictions is the **identification problem**, and the choice governs every causal estimate.
 #
-# At a high-level, the Cholesky decomposition imposes a recursive ordering among the variables whereby variable 1 can affect all others contemporaneously, variable 2 can affect all except variable 1, and so on. The triangular structure of the Cholesky factor maps directly to these causal restrictions, delivering a unique structural decomposition for each posterior draw. Change the ordering and you change the answer. Meanwhile a Sign restrictions impose qualitative constraints on the *direction* of responses (e.g., “a contractionary monetary shock does not increase prices”). Instead of a single decomposition, you get a *set* of admissible decompositions. The credible bands are wider, but they reflect genuine uncertainty about identification that Cholesky hides.
+# We fit a monthly three-variable Bayesian VAR to US macroeconomic data from 1965 to 2007 and
+# compare two identification schemes on the same posterior:
 #
-# By running both identification strategies on the same data, we can see observe how assumptions drive conclusions: how the ordering matters, why the *price puzzle* appears (the counterintuitive finding that prices *rise* after an estimated monetary tightening) and what it signals, and why wider bands under sign restrictions are not a failure but an honest accounting of what the data alone can tell us.
+# - **Cholesky factorisation:** imposes a recursive within-month causal ordering. Variable 1 can
+#   move all three series on impact, variable 2 can move variables 2 and 3, and variable 3 moves
+#   only itself on impact. Each posterior draw yields one structural impact matrix, so the
+#   estimated responses depend directly on the chosen variable ordering.
+# - **Sign restrictions:** constrain only the direction of selected responses (for example, a
+#   contractionary monetary shock raises the policy rate and prevents prices from rising). Each
+#   posterior draw admits a set of compatible decompositions, producing wider credible intervals
+#   that reflect both parameter and identification uncertainty.
 #
-# :::{admonition} Impulse Response Function
+# Running both schemes on identical posterior draws isolates how identifying restrictions drive
+# every estimate, explains why Cholesky factorisation produces the **price puzzle** (a rise in
+# prices after a monetary tightening), and quantifies the identification uncertainty left
+# unresolved by the data.
+#
+# :::{admonition} Impulse response function
 # :class: note
 #
-# A central analytical object in this notebook is the impulse response function (IRF): the dynamic path of each variable following a one-time, one-unit structural shock, traced out over subsequent periods. IRFs answer questions like “if the central bank unexpectedly raises rates today, what happens to output over the next four years?”
+# An **impulse response function** (IRF) traces each variable's dynamic path after a one-time,
+# one-standard-deviation structural shock. Here the IRFs track industrial production, consumer
+# prices, and the federal funds rate over the 48 months following an unexpected monetary
+# tightening.
 # :::
 
 # %% tags=["remove-cell"]
@@ -62,25 +89,40 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Data
 #
-# We use the three-variable system that forms the basis of many monetary policy structural VAR (SVAR) models ({cite:t}`sims1980`):
+# We use the benchmark three-variable monetary policy structural VAR (SVAR) introduced by
+# {cite:t}`sims1980`, assembled from Federal Reserve Economic Data (FRED):
 #
 # | Variable | FRED code | What it measures | Transformation |
-# |----------|-----------|-----------------|----------------|
-# | output | `INDPRO` | Industrial production index | $100 \times \log$ |
-# | prices | `CPIAUCSL` | Consumer price index (all urban) | $100 \times \log$ |
-# | rate | `FEDFUNDS` | Effective federal funds rate | Level (%) |
+# |----------|-----------|------------------|----------------|
+# | `output` | `INDPRO` | Industrial production index | $100 \times \log$ |
+# | `prices` | `CPIAUCSL` | Consumer price index (all urban) | $100 \times \log$ |
+# | `rate` | `FEDFUNDS` | Effective federal funds rate | Level (%) |
 #
-# Whilst GDP is measured quarterly, industrial production (`output`) offers a more granular monthly measure of real economic activity. The consumer price index (CPI, `prices`) captures the price level, and the federal funds rate (`rate`) is the rate the Fed controls directly to steer the economy. By raising the rate, the Fed makes borrowing more expensive, which slows spending and investment; by lowering it, the Fed stimulates activity. Together, these three variables form the minimal system needed to study how monetary policy affects the real economy and prices.
+# Unlike quarterly GDP, industrial production (`output`) provides a monthly measure of real
+# economic activity. The consumer price index (CPI, `prices`) tracks the aggregate price level,
+# and the effective federal funds rate (`rate`) is the short-term rate the Federal Reserve steers
+# directly. Higher rates raise borrowing costs and slow spending and investment; lower rates
+# stimulate demand. Together, they form the minimal system for studying monetary transmission.
 #
-# The sample we'll be using here runs from January 1965 to December 2007. The start date captures the period when the Fed began actively setting short-term interest rates as its primary policy tool. The end date is deliberate: from December 2008 onward, the funds rate sat at the *zero lower bound* (effectively zero), thus leaving no room for conventional rate cuts and subsequently breaking the identification of monetary policy shocks via interest rate movements. You cannot identify a "surprise tightening" when the rate cannot move. Industrial production and CPI enter the VAR as $100 \times \log(\cdot)$, so a one-unit change is approximately a one-percent change. The federal funds rate enters in levels (percentage points).
+# The sample spans January 1965 to December 2007 (516 monthly observations, leaving 504 effective
+# observations after the 12 initial lags). Starting in 1965 marks the era when the Fed began
+# actively targeting short-term interest rates. Ending in December 2007 excludes the 2008
+# financial crisis and the subsequent **zero lower bound** period, when the federal funds rate
+# sat below 0.25% for 84 consecutive months (December 2008 to November 2015) and left
+# conventional rate changes unable to identify policy surprises. Both `output` and `prices` enter
+# as $100 \times \log(\cdot)$, so a 1-unit shift equals roughly a 1% change; `rate` enters in
+# percentage points. {numref}`data-series` plots all three series.
 #
 # :::{admonition} Differencing
 # :class: note
 #
-# We do not difference the data. {cite:t}`simsStockWatson1990` showed that Bayesian inference in levels VARs is valid regardless of whether the series have unit roots, and differencing can distort impulse responses when variables are cointegrated.
+# We model all three series in levels rather than first differences. {cite:t}`simsStockWatson1990`
+# showed that Bayesian inference in levels VARs stays valid even when series drift stochastically
+# (unit roots), whereas differencing removes long-run co-movements (cointegration) and can
+# distort impulse responses.
 # :::
 
-# %% mystnb={"figure": {"caption": "The three time series of output, prices, and rate.", "name": "data-series"}, "image": {"alt": "Three stacked time series, 1965-2007: log industrial production and log CPI trend upward while the federal funds rate swings, peaking near 19% around 1980."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Monthly US log industrial production (x100), log CPI (x100), and effective federal funds rate (%), January 1965 to December 2007 (516 observations).", "name": "data-series"}, "image": {"alt": "Three stacked time series from 1965 to 2007: log industrial production and log CPI trend upwards while the federal funds rate swings, peaking at 19.1% in June 1981."}} tags=["remove-input"]
 df = pd.read_csv("data/monetary_policy.csv", index_col="date", parse_dates=True)
 df = df.loc[:"2007-12"]
 df.describe().round(2)
@@ -101,13 +143,41 @@ _ = plotting.serif_title("U.S. Monetary Policy VAR - Raw Data (1965-2007)", axes
 # %% [markdown]
 # ## Reduced-form VAR estimation
 #
-# The reduced-form VAR($p$) model is: $$y_t = c + A_1 y_{t-1} + A_2 y_{t-2} + \cdots + A_p y_{t-p} + u_t, \qquad u_t \sim N(0, \Sigma_u)$$where $y_t = (\text{output}_t, \text{prices}_t, \text{rate}_t)'$ is the $3 \times 1$ vector of endogenous variables, $c$ is a vector of intercepts, and $A_1, \ldots, A_p$ are $3 \times 3$ coefficient matrices. Each $A_j$ captures how the variables at lag $j$ feed back into the current period. The term $u_t$ is the reduced-form residual and quantifies what is left over after the systematic linear dependence on past values has been accounted for.
+# The reduced-form VAR($p$) model is
 #
-# The $\Sigma_u$ matrix allows us to capture correlation of residuals across. Consequently, the off-diagonal elements of $\Sigma_u$ tell us tell us how any two series covary. However, they do not tell us which caused which and it is precisely this ambiguity that is addressed in the identification problem.
+# $$
+# y_t = c + A_1 y_{t-1} + A_2 y_{t-2} + \cdots + A_p y_{t-p} + u_t, \qquad u_t \sim \mathcal{N}(0, \Sigma_u)
+# $$
 #
-# We estimate this model with a Minnesota prior. The idea behind Minnesota is simple: most macroeconomic time series look roughly like random walks, so a good starting point is to shrink each variable's own first lag toward 1 and everything else toward 0. Cross-variable lags get shrunk harder than own lags, and higher lags get shrunk harder than lower ones. The prior is governed by three key hyperparameters: the *overall tightness* $\lambda_1$ which determines how strongly all coefficients are shrunk toward the prior. Larger values give the data more influence, whilst smaller values increase the prior's influence on the posterior. The *cross-variable shrinkage* $\lambda_2$ is the strength of the shrinkage applied to cross-variable lags. Finally, the *lag decay* $\lambda_3$  measures the rate of increasing shrinkage that is applied as the lags' order increases. This regularisation is important for monthly VARs with many lags, where the number of free parameters (here $3 \times 3 \times 12 = 108$ in the $A$ matrices alone, plus 3 intercepts) can overwhelm the data.
+# where $y_t = (\text{output}_t, \text{prices}_t, \text{rate}_t)'$ is the $3 \times 1$ vector of
+# endogenous variables, $c$ is a $3 \times 1$ vector of intercepts, and $A_1, \ldots, A_p$ are
+# $3 \times 3$ lag-coefficient matrices. Each $A_j$ measures how values $j$ months earlier feed
+# into period $t$, and $u_t$ holds the reduced-form residual unexplained by those past values.
+# The covariance matrix $\Sigma_u$ captures contemporaneous correlation across equations: its
+# off-diagonal entries record how pairs of residuals move together within a month without
+# resolving causal direction.
 #
-# The standard choice for monthly monetary policy VARs is 12 lags as this allows the model to capture up to one year of dynamic feedback. We follow this convention for comparability with published results ({cite:p}`christiano1999,uhlig2005`).
+# Following standard monthly monetary VAR practice {cite:p}`christiano1999,uhlig2005`, we set
+# $p = 12$ lags so the model captures a full year of dynamic feedback. That specification carries
+# $3 \times 3 \times 12 = 108$ lag coefficients plus 3 intercepts (111 mean-equation parameters,
+# alongside 6 unique entries in $\Sigma_u$) estimated from 504 effective observations. Without
+# regularisation, those 111 free coefficients overfit the sample.
+#
+# We estimate the model with a **Minnesota prior**, which shrinks each variable's own first lag
+# towards 1 (a random-walk benchmark for persistent macroeconomic levels) and all other
+# coefficients towards 0, penalising cross-variable and distant lags more heavily. Three
+# hyperparameters govern this shrinkage (shown with Impulso's defaults):
+#
+# - **Overall tightness ($\lambda_1$, default `0.1`):** controls how strongly all lag
+#   coefficients shrink towards the prior mean; larger values weight the data more heavily.
+# - **Cross-variable shrinkage ($\lambda_2$, default `0.5`):** shrinks coefficients on other
+#   variables' lags relative to own lags.
+# - **Lag decay ($\lambda_3$, default `"harmonic"`):** scales prior standard deviations as $1/l$
+#   at lag $l$, tightening shrinkage on longer lags.
+#
+# We sample the joint posterior with the No-U-Turn Sampler (NUTS) via `nutpie`: 4 chains of 1,500
+# draws after 1,500 warm-up iterations (6,000 posterior draws total, `target_accept=0.9`; CI
+# smoke builds use 1 chain of 50 draws after 500 warm-up iterations).
 
 # %%
 if ci:
@@ -136,37 +206,81 @@ fitted = VAR(lags=12, prior="minnesota").fit(data, sampler=sampler)
 az.summary(fitted.idata, var_names=["intercept"], kind="diagnostics")
 
 # %% [markdown]
-# The sampler has converged well: no divergences, R-hat close to 1, and effective sample sizes comfortably above 1000.
+# The full run converges cleanly: zero divergent transitions, $\hat{R}$ (between-chain versus
+# within-chain variance) close to 1, and effective sample sizes above 1,000.
 #
-# :::{admonition} Prior Sensitivity
+# :::{admonition} Prior sensitivity
 # :class: note
 #
-# A note on prior sensitivity: we use the default Minnesota prior hyperparameters from impulso throughout this notebook. The tightness $\lambda_1$, cross-variable shrinkage $\lambda_2$, and lag decay $\lambda_3$ (introduced above) all affect the posterior and hence the impulse responses. A full prior sensitivity analysis involving varying $\lambda_1$ across a range like 0.05 to 0.5 would be a valuable robustness exercise, but we defer it here to keep the focus on identification. The reader should be aware that the choice of prior is an additional modelling decision on top of the identification strategy, and in principle both should be subjected to sensitivity analysis in applied work.
+# Every result below uses Impulso's default Minnesota prior (`tightness=0.1`,
+# `cross_shrinkage=0.5`, `decay="harmonic"`). Changing $\lambda_1$, $\lambda_2$, or $\lambda_3$
+# shifts the posterior and impulse responses. Varying $\lambda_1$ across 0.05 to 0.5 is a
+# standard sensitivity check in applied work; we hold the prior fixed here to isolate
+# identification.
 # :::
+#
 # ## The identification problem
 #
-# We now have posterior draws of the reduced-form parameters: the coefficient matrices $A_1, \ldots, A_p$ and the residual covariance $\Sigma_u$. The reduced-form residuals $u_t$ are correlated across equations, but we want to recover the *structural* shocks $\varepsilon_t$. Unlike the reduced-form residuals, these structural are orthogonal latent variables from which we can elicit a causal interpretation.
-#
-# Throughout this notebook, the term _"structural"_ is used to mean _"given a causal interpretation by the identifying assumptions."_. The structural model assumes
+# The fitted posterior supplies draws of $A_1, \ldots, A_{12}$ and $\Sigma_u$. To move from
+# correlated residuals $u_t$ to orthogonal latent **structural shocks** $\varepsilon_t$ (shocks
+# given a causal interpretation by explicit identifying assumptions), we link them through an
+# $n \times n$ structural impact matrix $B_0$:
 #
 # $$
-# u_t = B_0 \, \varepsilon_t, \qquad \varepsilon_t \sim N(0, I_n)
+# u_t = B_0 \, \varepsilon_t, \qquad \varepsilon_t \sim \mathcal{N}(0, I_n)
 # $$ (eq-svar)
 #
-# where $B_0$ is the $n \times n$ structural impact matrix. Column $j$ of $B_0$ describes how a one-standard-deviation structural shock $j$ moves each variable on impact. The orthogonality assumption $\text{Var}(\varepsilon_t) = I_n$ means the structural shocks are uncorrelated and unit-variance, so all the interesting structure lives in $B_0$.
+# Column $j$ of $B_0$ records how a one-standard-deviation structural shock $j$ moves each
+# variable on impact. Because $\text{Var}(\varepsilon_t) = I_n$ sets structural shocks to unit
+# variance with zero correlation, $B_0$ carries the entire contemporaneous causal structure.
 #
-# Since $\Sigma_u = \text{Var}(u_t) = B_0 \, B_0'$, we can, in principle, recover $B_0$ from $\Sigma_u$. But here is the problem: for $n = 3$ variables, the symmetric matrix $\Sigma_u$ has $n(n+1)/2 = 6$ unique elements. The matrix $B_0$ has $n^2 = 9$ free entries. Six equations, nine unknowns. We are three restrictions short. Without additional restrictions, there are infinitely many matrices $B_0$ that satisfy $\Sigma_u = B_0 B_0'$. If $B_0$ is one solution, then $B_0 Q$ is another for any orthogonal matrix $Q$ since $B_0 Q (B_0 Q)' = B_0 Q Q' B_0' = B_0 B_0' = \Sigma_u$. The data cannot tell these apart. The choice of $Q$ is, precisely, the identification problem.
+# Recovering $B_0$ from $\Sigma_u = \text{Var}(u_t) = B_0 B_0'$ leaves the model underidentified.
+# For $n = 3$ variables, the symmetric matrix $\Sigma_u$ provides $n(n+1)/2 = 6$ unique equations
+# for the $n^2 = 9$ free entries of $B_0$, leaving 3 restrictions unspecified. An infinite family
+# of matrices satisfies the covariance identity: for any solution $B_0$ and any orthogonal matrix
+# $Q$ ($Q Q' = I_n$), the product $B_0 Q$ satisfies $B_0 Q (B_0 Q)' = B_0 Q Q' B_0' = B_0 B_0' =
+# \Sigma_u$. The data assign equal likelihood to every $B_0 Q$, so choosing $Q$ is the
+# identification problem.
 #
-# :::{admonition} A note on Orthogonalisation
+# :::{admonition} Orthogonalisation
 # :class: note
 #
-# It is worth pausing on why this works. An orthogonal matrix $Q$ satisfies $Q Q' = I_n$ i.e., it is a rotation that preserves lengths and angles. When we form $B_0 Q$, we are rotating the columns of $B_0$, the implication of which is that we are redistributing the structural shocks into new linear combinations without changing the covariance they imply. Every such rotation gives a different economic story (different shocks, different impulse responses) that is equally consistent with the observed data.
+# An orthogonal matrix $Q$ ($Q Q' = I_n$) is a rotation preserving lengths and angles. Forming
+# $B_0 Q$ rotates the columns of $B_0$, recombining the structural shocks into new orthogonal
+# combinations without changing $\Sigma_u$. Each rotation defines a distinct economic narrative
+# (different shocks and impulse responses) that fits the observed covariance identically.
 # :::
-# The identification problem is not a generic "too many unknowns" issue; it is specifically a *rotational* indeterminacy, and the two strategies below differ in how they resolve it: Cholesky pins the rotation to the identity by choosing the unique lower-triangular factor, while sign restrictions accept all rotations that satisfy qualitative constraints.
+#
+# Identification is **rotational indeterminacy**. Cholesky factorisation fixes $Q = I_n$ by
+# selecting the unique lower-triangular factor, whereas sign restrictions retain every rotation
+# $Q$ whose impulse responses obey qualitative sign constraints.
 #
 # ## Cholesky identification
 #
-# The Cholesky decomposition factors $\Sigma_u$ into $L L'$ where $L$ is lower triangular with positive diagonal entries. Setting $B_0 = L$ in {eq}`eq-svar` gives us a structural impact matrix where the zeros above the diagonal carry specific economic meaning determined by the variable ordering. Our baseline ordering is: output, prices, rate. Written out, $B_0$ looks like:$$B_0 = \begin{pmatrix} * & 0 & 0 \\ * & * & 0 \\ * & * & * \end{pmatrix}$$Read column by column. The first column is the "output shock": it can move all three variables on impact. The second column is the "price shock": it can move prices and the rate, but not output as there is a zero in position $(1,2)$. The third column is the "rate shock" (our monetary policy shock): it can only move the rate on impact, not output or prices, again because there are zeros in positions $(1,3)$ and $(2,3)$. What does this mean economically? The zeros say that output and prices are "sluggish" within the month and cannot respond contemporaneously to a monetary policy shock. The Fed, by contrast, sits in the last row and can see and respond to everything. This is a timing assumption: it takes at least one month for a change in the funds rate to show up in industrial production or consumer prices, but the Federal Open Market Committee (FOMC) - the body that sets the funds rate - can observe current economic conditions and adjust policy within the month. The monetary policy shock itself is the residual variation in the funds rate equation after removing the predicted response to current output and prices (i.e., the part not explained by the linear model). If the Fed raises rates by more than its usual reaction to the current state of the economy, the excess is the *"shock"*. This is a defensible set of assumptions for monthly data, but it is not the only defensible set. The three zeros are doing real work, and different orderings will give different answers.
+# The Cholesky factorisation splits $\Sigma_u$ into $L L'$, where $L$ is lower triangular with
+# positive diagonal entries. Setting $B_0 = L$ in {eq}`eq-svar` places three exact zeros above
+# the diagonal, tying their economic meaning to the variable ordering. Under our baseline
+# ordering (`output`, `prices`, `rate`), $B_0$ has the structure
+#
+# $$
+# B_0 = \begin{pmatrix} * & 0 & 0 \\ * & * & 0 \\ * & * & * \end{pmatrix}
+# $$
+#
+# Reading column by column reveals the causal timing:
+#
+# - **Column 1 (`output` shock):** moves all three variables within the month.
+# - **Column 2 (`prices` shock):** moves `prices` and `rate` on impact, while the zero in entry
+#   $(1, 2)$ holds `output` fixed within the month.
+# - **Column 3 (`rate` shock, the monetary policy shock):** moves only `rate` on impact, while
+#   the zeros in entries $(1, 3)$ and $(2, 3)$ hold both `output` and `prices` fixed within the
+#   month.
+#
+# Economically, these zeros assume industrial production and consumer prices react to policy with
+# at least a one-month lag, whereas the Federal Open Market Committee (FOMC, which sets the funds
+# rate) observes both series and responds within the month. The monetary policy shock is the rate
+# movement remaining after removing the Fed's linear reaction to current output and prices;
+# raising rates above that rule is a contractionary surprise. For monthly data, this timing is
+# plausible yet contestable; reordering the variables changes which three entries equal zero.
 
 # %% mystnb={"image": {"alt": "3x3 Cholesky IRF grid over 48 months: a contractionary rate shock lowers output persistently but raises prices, the price puzzle."}}
 ordering_a = ["output", "prices", "rate"]
@@ -182,17 +296,41 @@ fig.suptitle(
 )
 
 # %% [markdown]
-# The 3x3 grid above shows every shock-response pair. The panel of figures may be read as "column shock causes row response." Focussing on the third column, the rate shock, we note that because output and CPI enter as $100 \times \log$, a one-unit change in those series is approximately a one-percentage-point change.
+# Each column of the 3×3 grid above shows a structural shock and each row shows a variable's
+# response over 48 months (4 years). In the third column (`rate` shock), a 1-unit shift in
+# `output` or `prices` corresponds to roughly a 1% change:
 #
-# - **rate -> output** (top right): Industrial production drops sharply after a contractionary monetary shock, falling by about 0.5 to 1.0 percentage points over 48 months. This is the standard transmission mechanism: higher rates make borrowing more expensive, which reduces investment and consumption, which in turn reduces output. The response is persistent, with no clear sign of returning to zero within 4 years.
-# - **rate -> rate** (bottom right): The rate shock itself starts at about 0.6 percentage points and decays gradually. The policy tightening is partially reversed over time, consistent with the Fed easing as the economy weakens.
-# - **rate -> prices** (middle right): Here is the problem. After a contractionary monetary shock, prices *rise*. The CPI response is positive, reaching about 0.3-0.4 over 48 months.
+# - **rate → output (top right):** industrial production falls persistently after a
+#   contractionary monetary shock, dropping by roughly 0.5 to 1.0 percentage points over 48
+#   months with no sign of returning to zero. Higher borrowing costs slow investment and
+#   consumption, depressing real activity.
+# - **rate → rate (bottom right):** the federal funds rate jumps by roughly 0.6 percentage points
+#   on impact and decays gradually as the Fed eases policy in response to the weaker economy.
+# - **rate → prices (middle right):** consumer prices *rise* after a monetary tightening,
+#   reaching roughly 0.3 to 0.4 percentage points over 48 months.
 #
-# This is the *price puzzle*. Higher interest rates reduce demand, which should put downward pressure on prices, yet the estimated response goes the wrong way.Why does this happen? The most common explanation: the Fed raises rates when it expects future inflation. A three-variable VAR cannot capture the full set of data and signals the Fed uses when making decisions, so the "surprise" component of the rate change still contains a predictable response to anticipated inflation. The subsequent price increase is not caused by the rate hike; it is the inflation the Fed saw coming. The "shock" is not really a shock.
+# That positive CPI response is the **price puzzle**. Higher interest rates cool demand and
+# should restrain prices, yet the estimated response climbs. The standard explanation is omitted
+# information: the Fed tightens when it forecasts rising inflation using indicators outside a
+# three-variable VAR (such as commodity prices or inflation expectations). The estimated rate
+# innovation then mixes unanticipated policy moves with the Fed's pre-emptive reaction to coming
+# inflation, so the subsequent price increase reflects inflation the Fed already anticipated.
 #
 # ### Sensitivity to variable ordering
 #
-# If the Cholesky ordering embodies economic assumptions, then changing the ordering changes the assumptions and will, consequently, change the results. Let us see by how much. We compare three orderings, each implying a different contemporaneous causal structure:- **Ordering A (baseline):** output, prices, rate. Output and prices are sluggish; the Fed sees everything.- **Ordering B:** prices, output, rate. Prices ordered before output, so prices can affect output contemporaneously but not vice versa. The Fed still sees everything.- **Ordering C:** rate, output, prices. The interest rate is ordered *first*, meaning it is assumed to be the most exogenous variable, unable to respond to current output or prices within the month. This contradicts how monetary policy actually works: the FOMC meets roughly every six weeks, reviews current economic data, and explicitly sets the rate in response to output and inflation conditions. Treating the rate as exogenous removes exactly this feedback. It is instructive to see what happens when the ordering is wrong.
+# Because Cholesky factorisation encodes causal timing in the variable ordering, permuting the
+# series changes the identifying restrictions. We compare three orderings (labelled `y`, `p`, and
+# `i` for `output`, `prices`, and `rate` in the figure legend below):
+#
+# - **Ordering A (baseline; `y,p,i`):** `output`, `prices`, `rate`. Output and prices stay fixed
+#   within the month while the Fed responds contemporaneously to both.
+# - **Ordering B (`p,y,i`):** `prices`, `output`, `rate`. Prices can move output within the
+#   month, whereas output affects prices only with a lag; the Fed still responds contemporaneously
+#   to both.
+# - **Ordering C (`i,y,p`):** `rate`, `output`, `prices`. The federal funds rate sits first,
+#   assuming policy cannot respond to current output or prices within the month. Because the FOMC
+#   meets roughly every 6 weeks to set rates using current economic data, Ordering C misstates
+#   how policy operates and shows the cost of a misordered recursive scheme.
 
 # %%
 # Ordering B: prices, output, rate
@@ -255,33 +393,54 @@ for i, resp in enumerate(response_vars):
 axes[-1].set_xlabel("Months")
 
 # %% [markdown]
-# Let's breakdown the different interpretations that can be drawn from the three orderings. Overall, orderings A and B produce *identical* impulse responses. This is not a coincidence. In both orderings, the federal funds rate sits in position 3 (last), so the monetary policy shock is the third column of the lower-triangular $B_0$, which depends only on the Cholesky factor's third column. Swapping output and prices in positions 1 and 2 changes the output shock and the price shock, but leaves the monetary policy shock untouched. This is a useful structural insight: ordering sensitivity for a given shock depends on *where that shock's variable sits in the ordering*, not on the full permutation. The monetary policy shock only changes when the rate moves to a different position, as in ordering C.
-#
-# The takeaway here is that the ordering of variables is an important choice of the modeller, and different orderings can impose very different chains of causality. Considering the example here, we can see that the monetary policy shock is invariant to the ordering of variables that come *before* it, but changes fundamentally when the rate itself moves to a different position. Ordering C, which makes an economically implausible assumption about the Fed, gives a qualitatively different answer. These differences are not coming from the data. They come entirely from the three zeros we chose to impose.
+# Orderings A and B produce identical monetary policy impulse responses (shaded bands show 68%
+# **highest density intervals**, or HDIs, the narrowest intervals containing 68% of the posterior
+# probability). Because `rate` sits last in both orderings, its structural impact column is
+# always the third column of the lower-triangular factor $L$, which is invariant to permuting
+# variables ordered ahead of it. Swapping `output` and `prices` alters only their own shocks.
+# Moving `rate` to position 1 in Ordering C changes which three entries of $B_0$ equal zero and
+# alters the entire response path from the same reduced-form posterior.
 #
 # ## Sign restrictions
 #
-# Sign restrictions take a different approach to the identification problem. Instead of asserting that specific elements of $B_0$ are exactly zero, we assert only the *direction* of certain responses e.g., "a contractionary monetary policy shock raises the interest rate" or "a contractionary monetary policy shock does not increase prices." Any $B_0$ matrix consistent with these qualitative constraints is admissible. The collection of all such admissible decompositions is called the *identified set*.
+# Sign restrictions resolve rotational indeterminacy without setting exact entries of $B_0$ to
+# zero. Instead, we restrict the *direction* of selected responses (for example, a contractionary
+# monetary shock raises the policy rate and prevents prices from rising). Every matrix $B_0$
+# obeying those qualitative inequalities is admissible, and the collection of all admissible
+# decompositions forms the **identified set**.
 #
-# The mechanics work as follows. For each posterior draw of $\Sigma_u$, we:
+# For each posterior draw of $(A_1, \ldots, A_{12}, \Sigma_u)$, `SignRestriction` samples an
+# admissible rotation in five steps:
 #
 # 1. Compute the Cholesky factor $L = \text{chol}(\Sigma_u)$.
-# 2. Draw a random orthogonal matrix $Q$ from the Haar distribution on $O(n)$ - the unique probability distribution over rotation matrices that is invariant to further rotation, making it the natural "uniform" distribution over orientations.
+# 2. Draw a random orthogonal matrix $Q$ from the Haar distribution on the orthogonal group
+#    $O(n)$, the uniform distribution over rotations that stays invariant to further rotation.
 # 3. Form the candidate structural impact matrix $\tilde{B}_0 = L Q$.
-# 4. Check whether the impulse responses implied by $\tilde{B}_0$ satisfy the sign conditions at all required horizons. If the restriction horizon is $h > 0$, we also need the moving-average (MA) coefficient matrices $\Phi_1, \ldots, \Phi_h$. These are computed recursively from the VAR coefficients: $\Phi_s = \sum_{j=1}^{\min(s,p)} A_j \Phi_{s-j}$ with $\Phi_0 = I_n$. The matrix $\Phi_s \tilde{B}_0$ then gives the structural impulse response at horizon $s$, and we check that it satisfies the sign conditions for $s = 0, 1, \ldots, h$.
-# 5. If the conditions hold, keep $\tilde{B}_0$. If not, draw another $Q$ and try again.
+# 4. Evaluate the implied impulse responses over horizons $s = 0, 1, \ldots, h$. When $h > 0$,
+#    compute the moving-average (MA) coefficient matrices recursively from the VAR lag matrices:
+#    $\Phi_s = \sum_{j=1}^{\min(s, p)} A_j \Phi_{s-j}$ with $\Phi_0 = I_n$, giving structural
+#    responses $\Phi_s \tilde{B}_0$ at horizon $s$.
+# 5. Keep the first $\tilde{B}_0$ that satisfies all sign conditions across $s = 0, \ldots, h$;
+#    otherwise draw a new $Q$ up to `n_rotations` attempts (2,000 below). The printed acceptance
+#    rate reports the share of posterior draws that find an admissible rotation within that
+#    budget.
 #
-# The result is not a single $B_0$ but a set of them, and the posterior distribution over impulse responses is correspondingly wider. This additional width reflects identification uncertainty: many structural models are consistent with the same reduced-form evidence and the same qualitative sign beliefs. Our baseline restrictions follow {cite:t}`uhlig2005`:
+# Because each posterior draw admits a set of compatible $B_0$ matrices, posterior intervals
+# widen to capture identification uncertainty across all structural models consistent with the
+# data and sign restrictions. Following {cite:t}`uhlig2005`, our baseline restricts only `rate`
+# and `prices` for the `monetary_policy` shock (abbreviated "MP Shock" in the figure titles
+# below):
 #
 # | Variable | Restriction | Rationale |
 # |----------|-------------|-----------|
-# | rate | $\geq 0$ at horizons $0, \ldots, h$ | A contractionary shock raises the policy rate |
-# | prices | $\leq 0$ at horizons $0, \ldots, h$ | Higher rates reduce demand, which should put downward pressure on prices |
-# | output | Unrestricted | The output effect is what we want to learn from the data |
+# | `rate` | $\geq 0$ at horizons $0, \ldots, h$ | A contractionary shock raises the policy rate |
+# | `prices` | $\leq 0$ at horizons $0, \ldots, h$ | Higher rates cool demand and restrain prices |
+# | `output` | Unrestricted | The data decide how real activity responds |
 #
-# Leaving output unrestricted is the point. We want the data, not our priors, to tell us whether monetary contractions reduce output and by how much. If we restricted output to be non-positive, we would be assuming the answer to the question we are trying to ask.
-#
-# We start with a restriction horizon of $h = 6$ months, then explore sensitivity to $h = 0$ (impact only) and $h = 12$ (one year).
+# Leaving `output` unrestricted lets the data show whether and how far a monetary tightening
+# slows real activity; restricting `output` would assume the answer. We begin with a restriction
+# horizon of $h = 6$ months (enforcing both signs across the 7 horizons $0, \ldots, 6$), then
+# compare $h = 0$ (impact only) and $h = 12$ (13 horizons, through 1 year).
 
 # %%
 scheme_h6 = SignRestriction(
@@ -342,19 +501,28 @@ plotting.serif_title("Response to Contractionary MP Shock — Sign Restrictions 
 axes[-1].set_xlabel("Months")
 
 # %% [markdown]
-# The three panels above show how each variable responds to the identified monetary policy shock under sign restrictions with $h = 6$.
+# The three panels above plot the posterior median alongside 68% and 90% HDIs under sign
+# restrictions with $h = 6$:
 #
-# In the upper panel, the median response is slightly positive for the first few months, then turns negative, reaching about -0.25 by month 48. But look at the credible bands: they span from roughly +0.75 to -0.60 in the first year. The data, combined with only two sign restrictions, cannot tell us whether output rises or falls in the short run. This is exactly what {cite:t}`uhlig2005` found: the output response to a monetary contraction is ambiguous under these restrictions. The sign restrictions on prices and the interest rate alone are not enough to pin down the monetary transmission mechanism.
+# - **Industrial production (top):** the median response edges slightly positive initially before
+#   turning negative, reaching about −0.25 by month 48. Credible bands span roughly −0.60 to
+#   +0.75 over the first year, leaving the short-run direction of output unresolved, matching
+#   {cite:t}`uhlig2005`.
+# - **CPI (middle):** prices stay negative by construction, hovering near −0.15 to −0.20, because
+#   the restriction forbids positive CPI responses through month 6.
+# - **Federal funds rate (bottom):** the rate rises by about 0.25 percentage points on impact and
+#   decays gradually as policy partially reverses.
 #
-# Considering the prices (middle panel), the CPI response is negative by construction, hovering around -0.15 to -0.20. There is no price puzzle here, but that is not a victory for the model. We *imposed* that prices cannot rise. The absence of the puzzle is an assumption, not a finding.
-#
-# Finally, in the bottom panel we see that interest rate rises on impact (about 0.25 percentage points) and decays gradually, consistent with a contractionary shock that is partially reversed over time.
-#
-# Compare these bands with the Cholesky IRFs above. The sign restriction bands are much wider, especially for output. This additional width stems from the additional identification uncertainty - the data are consistent with many different structural decompositions, and sign restrictions honestly report this. The Cholesky bands are narrower because the three zero restrictions eliminate all but one decomposition. Whether that precision is real or artificial depends on whether you believe the zeros.
+# Sign-restriction intervals are far wider than Cholesky intervals, especially for output,
+# because they retain every admissible rotation rather than pinning each draw to one
+# decomposition with three zeros.
 #
 # ### Restriction horizon sensitivity
 #
-# The restriction horizon $h$ is a free parameter, and it matters. When $h = 0$, the sign conditions are checked only at impact. When $h = 12$, the conditions must hold for a full year of impulse response dynamics, which is more demanding. Longer horizons shrink the identified set and can tighten the bands, though the effect depends on how constraining the restrictions are relative to the dynamics the data support.
+# The restriction horizon $h$ controls how long the sign inequalities must hold: $h = 0$ checks
+# impact alone (1 horizon), $h = 6$ checks 7 horizons (months 0 to 6), and $h = 12$ checks 13
+# horizons (impact through 1 year). Longer horizons shrink the identified set and can tighten
+# credible bands when the imposed signs bind against the reduced-form dynamics.
 
 # %%
 results_sr = {}
@@ -399,17 +567,24 @@ for i, resp in enumerate(response_vars):
 axes[-1].set_xlabel("Months")
 
 # %% [markdown]
-# The three restriction horizons produce median responses that are qualitatively similar but quantitatively different.
+# All three restriction horizons yield similar shapes while shifting timing and depth:
 #
-# In the upper panel we see that all three horizons show output initially rising then falling, but the timing differs. With $h = 0$, the output decline is slowest to materialise, which makes sense: restricting only the impact period leaves the impulse response at all subsequent horizons completely unconstrained. With $h = 12$, the decline starts earlier and is slightly deeper, because the longer horizon forces the retained rotations to produce IRFs with more conventional-looking dynamics.
-#
-# The CPI response is negative under all horizons (by construction), but more strongly negative under $h = 6$ and $h = 12$ than under $h = 0$. The longer the horizon over which prices must remain non-positive, the more aggressively the identified shock must push prices down.
-#
-# The interest rate responses are nearly identical across horizons. This makes sense: the rate is restricted to be positive at all horizons, and the dynamics of the rate shock are well-determined by the data regardless of the horizon.
+# - **Industrial production (top):** output rises briefly before declining under every $h$.
+#   Restricting impact alone ($h = 0$) leaves post-impact months unconstrained, delaying the
+#   decline. Holding prices non-positive for 1 year ($h = 12$) filters out rotations whose price
+#   drop reverses quickly, pulling the output decline earlier and slightly deeper.
+# - **CPI (middle):** prices fall under all three horizons by construction, dropping further
+#   under $h = 6$ and $h = 12$ than under $h = 0$ because longer horizons select shocks that push
+#   prices down more persistently.
+# - **Federal funds rate (bottom):** the three median paths nearly coincide; the data pin down
+#   rate persistence whether the non-negativity constraint covers 1, 7, or 13 horizons.
 #
 # ## Comparative analysis
 #
-# We now place the Cholesky baseline (ordering A) and the sign restriction baseline ($h = 6$) side by side. This is the payoff of running both approaches on the same data: we can see directly how different identifying assumptions lead to different conclusions about the same economic question.
+# Overlaying the Cholesky baseline (Ordering A) against the sign-restriction baseline ($h = 6$)
+# isolates how identifying assumptions alter conclusions drawn from the same reduced-form
+# posterior. The table beneath the figure reports the 68% HDI width for the output response at
+# 12, 24, and 48 months under each scheme.
 
 # %% mystnb={"image": {"alt": "Overlay of Cholesky and sign-restriction IRFs: both show output falling, but sign-restriction bands are far wider and prices fall instead of rising."}} tags=["remove-input"]
 
@@ -518,32 +693,66 @@ for horizon_month in [12, 24, 48]:
 pd.DataFrame(band_rows)
 
 # %% [markdown]
-# The table above makes the precision-versus-honesty tradeoff concrete. At every horizon, the sign restriction credible band for the output response is substantially wider than the Cholesky band. This additional width is not noise or computational imprecision. It is identification uncertainty: the range of structural models that are all consistent with the data and the sign restrictions. The Cholesky bands are narrower because the three zero restrictions eliminate all but one decomposition per posterior draw. Whether that precision reflects genuine knowledge or false confidence depends entirely on whether the zero restrictions are correct.
+# The table quantifies that trade-off at 12, 24, and 48 months: the sign-restriction 68% HDI for
+# output is far wider than Cholesky's at every horizon because it reflects identification
+# uncertainty across all admissible rotations. Whether Cholesky's narrower interval represents
+# true precision or false confidence rests on whether its three zero restrictions hold.
 #
-# Three things stand out:
+# ### Price response
 #
-# 1. **The price puzzle disappears under sign restrictions, but not because it was resolved.** Under a Cholesky restriction, prices rise persistently after a contractionary shock, reaching about +0.35 over 48 months. Under sign restrictions (dashed), prices fall to about -0.20 and stay there. However, we must remember that we *imposed* that prices cannot rise. The sign restriction model cannot produce a price puzzle because we forbade it. Whether this is appropriate depends on how confident you are in the restriction. If you believe prices should fall after a monetary contraction, sign restrictions enforce that belief. If you want to let the data tell you whether prices rise or fall, you need to leave prices unrestricted too, at which point the identification problem is not solved.
-# 2. **The output responses agree on the sign but disagree on the magnitude and timing.** Both approaches show output declining after a contractionary monetary shock. Under Cholesky, the decline is larger (about -0.7 at 48 months) and more persistent. Under sign restrictions, the decline is shallower (about -0.3) and preceded by a brief initial increase. The sign restriction credible band is much wider, spanning from +0.5 to -0.7 in the first year. The Cholesky band is tighter (roughly $\pm$ 0.2 around the median). The question for the researcher: is the tighter Cholesky band reflecting genuine precision, or is it false confidence from zero restrictions that may not hold?
-# 3. **The rate shock itself is calibrated differently.** The Cholesky monetary policy shock is about twice the size of the sign restriction shock on impact (roughly 0.6 vs 0.3 percentage points). This is a normalisation difference, not a substantive one: the two approaches extract different objects from the same residuals. A "one standard deviation monetary policy shock" means something different under each scheme because the structural decomposition $B_0$ is different -- and since the shocks are normalised to unit variance ($\varepsilon_t \sim N(0, I)$), the *scale* of a "one standard deviation" shock depends entirely on the columns of $B_0$. This matters for comparing magnitudes across identification strategies: the output decline looks larger under Cholesky, but part of that is because the shock itself is larger. Ideally, one would normalise both shocks to, say, a 1-percentage-point impact on the federal funds rate before comparing the output responses. We leave the standard one-standard-deviation normalisation here for consistency with the literature, but the reader should keep this caveat in mind when interpreting the side-by-side comparison above.
+# Under Cholesky factorisation, CPI rises persistently to about +0.35 over 48 months. Under sign
+# restrictions (dashed line), CPI falls to about −0.20 and stays negative because positive
+# responses are forbidden through month 6. Dropping the price restriction to test the price
+# puzzle would leave the monetary shock unidentified in a three-variable VAR.
+#
+# ### Output response
+#
+# Both schemes place median output below zero over 48 months while diverging on timing and depth.
+# Cholesky produces a deeper, persistent decline (about −0.7 at 48 months) inside a narrow band
+# (roughly ±0.2 around the median). Sign restrictions produce a shallower decline (about −0.3)
+# after a brief initial rise, with bands spanning roughly −0.7 to +0.5 in the first year.
+#
+# ### Shock scaling
+#
+# On impact, the Cholesky shock raises the federal funds rate roughly twice as far as the
+# sign-restriction shock (about 0.6 versus 0.3 percentage points). Both schemes normalise
+# structural shocks to unit variance ($\varepsilon_t \sim \mathcal{N}(0, I_3)$), so a
+# one-standard-deviation shock's rate impact equals its entry in $B_0$, which varies across
+# decompositions. Part of Cholesky's larger output drop therefore reflects a larger initial rate
+# hike; direct magnitude comparisons require rescaling both shocks to the same rate impact (such
+# as 1 percentage point). We keep unit-variance normalisation here to match the published
+# literature.
 #
 # ## Discussion
 #
+# Both schemes rely on substantive identifying assumptions: Cholesky imposes three exact zeros on
+# contemporaneous effects, whereas sign restrictions impose directional inequalities over a
+# chosen horizon.
+#
 # ### When Cholesky works well
 #
-# Cholesky identification is appropriate when you have a credible economic argument for a recursive ordering. In the monetary policy application, the argument that output and prices are "sluggish" within the month while the Fed can respond to current conditions is reasonable for monthly data. The payoff is point identification and tight credible bands as you get a single structural decomposition per posterior draw, and the results are easy to interpret. The cost is that the zero restrictions are exact and strong. If the timing assumptions are wrong -- for instance, if rate changes move stock and bond prices immediately, and those asset price movements in turn affect real spending within the same month -- the identified shock is contaminated and the tight bands give false confidence.
+# Cholesky factorisation suits applications backed by a credible recursive timing argument, such
+# as monthly macro data where output and prices lag policy by at least a month while the Fed
+# responds immediately. Point identification yields one decomposition per draw and tight,
+# interpretable intervals. The risk lies in the exact zeros: if policy surprises move financial
+# markets and real spending within the same month, the identified shock absorbs contemporaneous
+# feedback and the tight intervals overstate precision.
 #
 # ### When sign restrictions work well
 #
-# Sign restrictions are appropriate when zero restrictions are too strong but you have qualitative beliefs about the direction of responses. They are particularly useful when the economic question is about the *sign* of a response ("does output fall?") rather than its magnitude ("by how much?"). The wider bands are an honest reflection of the fact that many structural models are consistent with the same data and the same qualitative restrictions.The cost is that the identified set can be large, sometimes too large to be informative.
-#
-# ### Neither approach is assumption-free
-#
-# Cholesky imposes zero restrictions, which embed specific claims about contemporaneous causality. Sign restrictions impose inequality restrictions, which embed weaker but still substantive claims about the direction of effects.
+# Sign restrictions suit settings where exact zeros are too rigid while directional theory is
+# credible, especially when the question centres on the *sign* of an unrestricted response rather
+# than its exact magnitude. Wider credible intervals report the full set of structural models
+# compatible with the data and imposed signs, though the identified set can grow too wide to
+# settle the question.
 #
 # ### The price puzzle as a diagnostic
 #
-# The price puzzle is not just an embarrassment for the Cholesky model. It is a diagnostic. Its appearance signals that the identified monetary policy shock likely contains a predictable component of the Fed's forward-looking response to inflation. This can mean the VAR is too small (omitting variables the Fed watches), or that the timing assumptions are too rigid, or both. Under sign restrictions, the puzzle is absent by construction, which is not a resolution but a different set of assumptions.
-#
+# Under Cholesky factorisation, the price puzzle serves as a specification diagnostic. It warns
+# that the estimated monetary shock still absorbs the Fed's forward-looking reaction to
+# inflation, pointing to omitted predictors (such as commodity prices or inflation expectations),
+# overly rigid within-month timing assumptions, or both. Sign restrictions eliminate the puzzle
+# by construction, trading a visible diagnostic for an imposed directional constraint.
 #
 # ## References
 #
