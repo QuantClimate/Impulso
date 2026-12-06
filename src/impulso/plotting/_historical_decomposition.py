@@ -2,7 +2,9 @@
 
 from typing import TYPE_CHECKING
 
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.figure import Figure
 
 if TYPE_CHECKING:
@@ -36,7 +38,6 @@ def plot_historical_decomposition(
     deviation = result.deviation()
     shock_names = result.shock_names
     n_vars = len(result.var_names)
-    T = len(med.index)
 
     if figsize is None:
         figsize = (12, 3 * n_vars)
@@ -46,7 +47,9 @@ def plot_historical_decomposition(
         axes = [axes]
     fig.suptitle("Historical Decomposition")
 
-    time_idx = range(T)
+    time_idx = med.index
+    # Bars span one sampling step; matplotlib date units are days.
+    width = float(np.median(np.diff(mdates.date2num(time_idx)))) if len(time_idx) > 1 else 1.0
     for i, resp in enumerate(result.var_names):
         panel = med[resp].values  # (T, n_shocks)
         bottom_pos = None
@@ -56,16 +59,16 @@ def plot_historical_decomposition(
             pos = vals.clip(min=0)
             neg = vals.clip(max=0)
             if bottom_pos is None:
-                axes[i].bar(time_idx, pos, width=1.0, label=shock, alpha=0.8)
-                axes[i].bar(time_idx, neg, width=1.0, alpha=0.8, color=f"C{j}")
+                axes[i].bar(time_idx, pos, width=width, label=shock, alpha=0.8)
+                axes[i].bar(time_idx, neg, width=width, alpha=0.8, color=f"C{j}")
                 bottom_pos = pos.copy()
                 bottom_neg = neg.copy()
             else:
-                axes[i].bar(time_idx, pos, width=1.0, bottom=bottom_pos, label=shock, alpha=0.8)
+                axes[i].bar(time_idx, pos, width=width, bottom=bottom_pos, label=shock, alpha=0.8)
                 axes[i].bar(
                     time_idx,
                     neg,
-                    width=1.0,
+                    width=width,
                     bottom=bottom_neg,
                     alpha=0.8,
                     color=f"C{j}",
