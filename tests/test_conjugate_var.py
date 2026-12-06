@@ -170,14 +170,78 @@ def test_rejects_pymc_volatility():
     [
         NIWPrior(),
         NIWPrior(tightness=0.4, select=True, sum_of_coefficients=0.5, single_unit_root=0.2),
+        NIWPrior(own_lag_mean=(0.0, 1.0)),
     ],
-    ids=["default", "custom"],
+    ids=["default", "custom", "own_lag_mean"],
 )
 def test_niw_prior_round_trips_through_model_dump(prior):
     """`ConjugateVAR.model_validate(spec.model_dump())` must equal `spec`."""
     spec = ConjugateVAR(lags=2, prior=prior)
     assert ConjugateVAR.model_validate(spec.model_dump()) == spec
     assert ConjugateVAR.model_validate(spec.model_dump(mode="json")) == spec
+
+
+# Four growth rates centred on white noise, three persistent series on a random walk.
+_GROWTH_RATE_MEANS = (0, 0, 0, 0, 1, 1, 1)
+
+
+def _seven_variable_data(n_obs: int, seed: int) -> VARData:
+    """Seven independent stationary AR(1) series over a monthly index."""
+    rng = np.random.default_rng(seed)
+    y = np.zeros((n_obs, 7))
+    for t in range(1, n_obs):
+        y[t] = 0.5 * y[t - 1] + rng.standard_normal(7)
+    index = pd.date_range("2010-01-01", periods=n_obs, freq="MS")
+    return VARData(endog=y, endog_names=[f"y{i + 1}" for i in range(7)], index=index)
+
+
+@pytest.mark.parametrize(
+    ("prior", "volatility"),
+    [
+        (NIWPrior(tightness=1e-4, own_lag_mean=_GROWTH_RATE_MEANS), None),
+        (
+            NIWPrior(select=True, tightness=1e-4, lambda_mode=1e-4, lambda_sd=1e-6, own_lag_mean=_GROWTH_RATE_MEANS),
+            None,
+        ),
+        (NIWPrior(tightness=1e-4, own_lag_mean=_GROWTH_RATE_MEANS), PandemicBreak(start=55)),
+    ],
+    ids=["fixed_tightness", "selected_tightness", "pandemic_break"],
+)
+def test_own_lag_mean_centres_the_posterior_on_every_path(prior, volatility):
+    """Under a very tight prior the posterior lag coefficients sit on the prior mean.
+
+    The selected-tightness case pins the tightness near 1e-4 with a narrow hyperprior,
+    so the posterior is dominated by the prior on that path too.
+    """
+    data = _seven_variable_data(70, seed=2)
+    model = ConjugateVAR(lags=1, prior=prior, volatility=volatility, draws=DRAWS, tune=DRAWS, seed=2)
+
+    b_mean = model.fit(data).idata.posterior["B"].values.mean(axis=(0, 1))  # (n_vars, n_vars)
+
+    np.testing.assert_allclose(np.diag(b_mean), _GROWTH_RATE_MEANS, rtol=0, atol=1e-2)
+    np.testing.assert_allclose(b_mean - np.diag(np.diag(b_mean)), 0.0, rtol=0, atol=1e-2)
+
+
+def test_default_own_lag_mean_reproduces_the_fit_exactly():
+    """Spelling out the default mean changes no draw and no evidence."""
+    data = _synthetic_var_data(60, seed=7)
+    kw = {"select": True, "sum_of_coefficients": 1.0, "single_unit_root": 1.0}
+    fits = [
+        ConjugateVAR(lags=2, prior=prior, draws=DRAWS, tune=DRAWS, seed=7).fit(data)
+        for prior in (NIWPrior(**kw), NIWPrior(own_lag_mean=(1.0, 1.0), **kw))
+    ]
+
+    default, explicit = (fit.idata.posterior for fit in fits)
+    for name in ("B", "intercept", "L", "lambda_"):
+        assert np.array_equal(default[name].values, explicit[name].values)
+    assert fits[0].evidence.log_marginal_likelihood == fits[1].evidence.log_marginal_likelihood
+
+
+def test_wrong_length_own_lag_mean_raises_at_fit():
+    data = _synthetic_var_data(30, seed=0)
+    model = ConjugateVAR(lags=1, prior=NIWPrior(own_lag_mean=(0.0, 1.0, 1.0)), draws=DRAWS, tune=DRAWS, seed=0)
+    with pytest.raises(ValueError, match="own_lag_mean must be a scalar or have 2 entries"):
+        model.fit(data)
 
 
 class _NoHyperparameterBreak(ConjugateVolatility):

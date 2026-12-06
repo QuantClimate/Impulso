@@ -126,7 +126,7 @@ The conjugate Normal-Inverse-Wishart Minnesota prior consumed by `ConjugateVAR`,
 _Avoid_: conflating the two — different priors for different estimators.
 
 **Minnesota tightness (λ)**:
-The scalar controlling how hard all coefficients shrink toward the random-walk prior mean. Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
+The scalar controlling how hard all coefficients shrink toward the prior mean (a random walk unless `own_lag_mean` sets another mean for a variable's own first lag). Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
 _Avoid_: bare "shrinkage" (ambiguous with cross-variable shrinkage).
 
 **Contribution space (`exog_prior_scale`)**:

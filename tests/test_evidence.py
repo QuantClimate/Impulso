@@ -171,9 +171,31 @@ class TestEvidenceValue:
         )
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
 
-    def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self):
+    def test_own_lag_mean_with_sum_of_coefficients_matches_matrix_t_reference(self):
+        """A mean-0 variable has no sum-of-coefficients row, and the evidence counts only the rows kept."""
+        data = _var_data(seed=5)
+        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0, own_lag_mean=(0.0, 1.0))
+        fitted = ConjugateVAR(lags=2, prior=prior, draws=4, tune=0, seed=1).fit(data)
+
+        response, regressors = _design(data.endog, 2)
+        yd, xd = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
+        n_plain = xd.shape[1] + data.endog.shape[1]
+        yb, xb, ye, xe = yd[:n_plain], xd[:n_plain], yd[n_plain:], xd[n_plain:]
+        assert ye.shape[0] == 1  # only the second variable (mean 1) keeps its row
+        expected = _matrix_t_logml(np.vstack([response, ye]), np.vstack([regressors, xe]), yb, xb) - _matrix_t_logml(
+            ye, xe, yb, xb
+        )
+        assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
+
+        # The mean reaches the evidence: the random-walk prior gives a different value.
+        random_walk = NIWPrior(tightness=0.3, sum_of_coefficients=1.0)
+        default = ConjugateVAR(lags=2, prior=random_walk, draws=4, tune=0, seed=1).fit(data)
+        assert abs(default.evidence.log_marginal_likelihood - fitted.evidence.log_marginal_likelihood) > 1e-4
+
+    @pytest.mark.parametrize("own_lag_mean", [1.0, (0.0, 1.0)], ids=["random_walk", "own_lag_mean"])
+    def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self, own_lag_mean):
         data = _var_data(seed=7)
-        prior = NIWPrior(select=True)
+        prior = NIWPrior(select=True, own_lag_mean=own_lag_mean)
         fitted = ConjugateVAR(lags=1, prior=prior, draws=4, tune=0, seed=2).fit(data)
 
         lam = fitted.evidence.hyperparameters["lambda_"]
@@ -184,9 +206,10 @@ class TestEvidenceValue:
         off = _reference_logml(data, 1, prior, lam + 0.1)
         assert abs(off - expected) > 1e-4
 
-    def test_volatility_break_evidence_includes_the_jacobian(self):
+    @pytest.mark.parametrize("own_lag_mean", [1.0, (0.0, 1.0)], ids=["random_walk", "own_lag_mean"])
+    def test_volatility_break_evidence_includes_the_jacobian(self, own_lag_mean):
         data = _var_data(seed=11, t_full=26)
-        prior = NIWPrior(tightness=0.2)
+        prior = NIWPrior(tightness=0.2, own_lag_mean=own_lag_mean)
         break_at = 8
         volatility = PandemicBreak(start=break_at)
         fitted = ConjugateVAR(lags=1, prior=prior, volatility=volatility, draws=4, tune=0, seed=3).fit(data)

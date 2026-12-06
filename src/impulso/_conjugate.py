@@ -81,45 +81,68 @@ def minnesota_dummies(
     sigma: np.ndarray,
     mu_sur: float | None = None,
     mu_soc: float | None = None,
+    own_lag_mean: float | np.ndarray = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Banbura-Giannone-Reichlin dummy observations for the conjugate Minnesota prior.
 
-    The returned dummies ``(Yd, Xd)`` encode the whole prior: stacking them under the
-    data yields the conjugate Normal-Inverse-Wishart posterior. Four blocks are always
+    The returned dummies `(Yd, Xd)` encode the whole prior: stacking them under the
+    data yields the conjugate Normal-Inverse-Wishart posterior. Three blocks are always
     produced and two are optional:
 
-    * **lag coefficients** (``n * n_lags`` rows) — the Minnesota tightness ``lam`` and
-      lag decay. The prior variance of the coefficient on lag ``l`` of variable ``v``
-      is ``cross * lam**2 / (l**decay * sigma[v]**2)``; the own first-lag prior mean is
-      1 (a random-walk prior).
-    * **covariance scale** (``n`` rows) — ``Xd = 0``, ``Yd = diag(sigma)`` so the
-      inverse-Wishart prior scale is ``diag(sigma**2)``.
-    * **intercept** (1 row) — a diffuse prior with variance ``10e6``.
-    * **single unit root** (``mu_sur``, 1 row) and **sum of coefficients**
-      (``mu_soc``, ``n`` rows) — optional, ``None`` disables the block.
+    * **lag coefficients** (`n * n_lags` rows) — the Minnesota tightness `lam` and
+      lag decay. The prior variance of the coefficient on lag `l` of variable `v`
+      is `cross * lam**2 / (l**decay * sigma[v]**2)`. The prior mean of variable
+      `v`'s own first lag is `own_lag_mean[v]` (1 is a random walk, 0 white noise)
+      and every other lag coefficient has prior mean 0: the own-first-lag row has
+      `Yd = own_lag_mean[v] * Xd`, Banbura, Giannone and Reichlin (2010, eq. 5).
+    * **covariance scale** (`n` rows) — `Xd = 0`, `Yd = diag(sigma)` so the
+      inverse-Wishart prior scale is `diag(sigma**2)`.
+    * **intercept** (1 row) — a diffuse prior with variance `10e6`.
+    * **single unit root** (`mu_sur`, 1 row) and **sum of coefficients**
+      (`mu_soc`, one row per variable whose `own_lag_mean` is nonzero) — optional,
+      `None` disables the block.
+
+    How the two optional blocks treat an own-lag mean other than 1:
+
+    * The **sum-of-coefficients** row of variable `i` states that variable `i`'s own
+      lag coefficients sum to 1 and every other equation's coefficients on its lags
+      sum to 0: a unit root in variable `i`. Following Banbura, Giannone and Reichlin
+      (2010, eq. 9), the row is multiplied by `own_lag_mean[i]`. A variable with mean
+      1 keeps the full row; a variable with mean 0 gets no row, because the
+      multiplied row would be all zeros and would still add one inverse-Wishart
+      degree of freedom (see `_prior_dof`) while stating nothing about the
+      coefficients; any other mean keeps the belief that the own lags sum to 1, with
+      the row's weight multiplied by that mean.
+    * The **single-unit-root** row does not depend on `own_lag_mean`. It states
+      `y0 = c + (A_1 + ... + A_p) y0`, which holds both when the variables sit at their
+      unconditional mean and when they have unit roots without drift (Giannone, Lenza
+      and Primiceri 2015), so it fits a variable centred on 0 as well as one centred on 1.
 
     Args:
-        y: Raw data of shape ``(T_full, n)``; only its first ``n_lags`` rows are used
+        y: Raw data of shape `(T_full, n)`; only its first `n_lags` rows are used
             (their mean seeds the sum-of-coefficients and single-unit-root dummies).
-        n_lags: Number of lags ``p``.
-        lam: Overall Minnesota tightness ``lambda`` (prior standard deviation).
-        decay: Lag-decay exponent on the prior *variance* (GLP ``alpha``; ``2`` gives a
+        n_lags: Number of lags `p`.
+        lam: Overall Minnesota tightness `lambda` (prior standard deviation).
+        decay: Lag-decay exponent on the prior *variance* (GLP `alpha`; `2` gives a
             harmonic decay of the prior standard deviation).
         cross: Multiplier on the lag-coefficient prior variance. In the natural
             conjugate (Kronecker) prior the coefficient variance is shared across
             equations, so per-equation own/cross asymmetry is not representable — that
-            requires the independent-Normal ``MinnesotaPrior`` + MCMC path. ``cross``
-            acts as a shared lag-variance scale; ``cross = 1.0`` reproduces GLP (2015).
-        sigma: Per-variable scale of shape ``(n,)`` (AR(1) residual sd), e.g. from
-            :func:`ar1_residual_sd`.
-        mu_sur: Single-unit-root (dummy-initial-observation) scale (GLP ``theta``); the
-            dummy weight is ``1 / mu_sur``. ``None`` disables the prior.
-        mu_soc: Sum-of-coefficients scale (GLP ``miu``); the dummy weight is
-            ``1 / mu_soc``. ``None`` disables the prior.
+            requires the independent-Normal `MinnesotaPrior` + MCMC path. `cross`
+            acts as a shared lag-variance scale; `cross = 1.0` reproduces GLP (2015).
+        sigma: Per-variable scale of shape `(n,)` (AR(1) residual sd), e.g. from
+            `ar1_residual_sd`.
+        mu_sur: Single-unit-root (dummy-initial-observation) scale (GLP `theta`); the
+            dummy weight is `1 / mu_sur`. `None` disables the prior.
+        mu_soc: Sum-of-coefficients scale (GLP `miu`); the dummy weight is
+            `1 / mu_soc`. `None` disables the prior.
+        own_lag_mean: Prior mean of each variable's own first-lag coefficient: a
+            scalar for every variable, or an array of shape `(n,)`. The default 1
+            gives the random-walk prior of GLP (2015).
 
     Returns:
-        Tuple ``(Yd, Xd)`` with ``Yd`` of shape ``(T_d, n)`` and ``Xd`` of shape
-        ``(T_d, 1 + n * n_lags)``.
+        Tuple `(Yd, Xd)` with `Yd` of shape `(T_d, n)` and `Xd` of shape
+        `(T_d, 1 + n * n_lags)`.
     """
     y = np.asarray(y, dtype=float)
     sigma = np.asarray(sigma, dtype=float).ravel()
@@ -127,6 +150,7 @@ def minnesota_dummies(
     p = n_lags
     k = 1 + n * p
     y0 = y[:p].mean(axis=0)
+    delta = np.broadcast_to(np.asarray(own_lag_mean, dtype=float), (n,))
 
     lags = np.arange(1, p + 1)
     # X magnitude per (lag, var): sqrt(1 / prior variance).
@@ -136,7 +160,7 @@ def minnesota_dummies(
     x_lag = np.zeros((n * p, k))
     x_lag[np.arange(n * p), 1 + np.arange(n * p)] = mag.reshape(-1)
     y_lag = np.zeros((n * p, n))
-    y_lag[np.arange(n), np.arange(n)] = mag[0]  # own first lag, prior mean 1
+    y_lag[np.arange(n), np.arange(n)] = delta * mag[0]  # own first lag, prior mean delta
 
     # Block B: inverse-Wishart prior scale (regressors zero).
     x_cov = np.zeros((n, k))
@@ -160,10 +184,14 @@ def minnesota_dummies(
 
     if mu_soc is not None:
         w = 1.0 / mu_soc
-        x_soc = np.zeros((n, k))
-        x_soc[:, 1:] = w * np.tile(np.diag(y0), p)
+        # Banbura-Giannone-Reichlin (2010, eq. 9): row i is multiplied by delta_i. A row
+        # with delta_i = 0 is all zeros, so it is dropped rather than counted as an
+        # observation (see the docstring).
+        soc = np.diag(delta * y0)[delta != 0.0]
+        x_soc = np.zeros((soc.shape[0], k))
+        x_soc[:, 1:] = w * np.tile(soc, p)
         x_blocks.append(x_soc)
-        y_blocks.append(w * np.diag(y0))
+        y_blocks.append(w * soc)
 
     return np.vstack(y_blocks), np.vstack(x_blocks)
 
