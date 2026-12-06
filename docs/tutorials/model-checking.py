@@ -212,6 +212,7 @@ pc = az.plot_ppc_dist(
     coords={"var": ["rate"]},
     visuals={"observed_dist": {}},  # ArviZ omits the observed overlay on prior checks by default
 )
+_ = plt.xlim(-250, 250)  # a few HalfCauchy-scale draws reach the tens of thousands
 
 # %% [markdown]
 # The pooled density for the funds rate shows the prior band comfortably containing the
@@ -308,7 +309,7 @@ print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 # violations:
 
 # %%
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
 flagged.sort_values("r_hat", ascending=False).head(8)
@@ -380,7 +381,7 @@ else:
 
 fitted = spec.fit(data, sampler=sampler)
 
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
