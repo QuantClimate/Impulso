@@ -278,3 +278,63 @@ button:focus-visible {
     white-space: nowrap;
     text-align: right;
 }
+
+/* Sidebar: every caption group is expanded (globaltoc_expand_depth in
+   conf.py), so the full page list is always on show, and several tutorial
+   titles are long. Widen the left column from shibuya's 18rem and step the
+   type and item spacing down from 1rem / .6rem. The width steps up with
+   the viewport: 20rem on tablets (keeping the content column usable),
+   22rem from 1280px, and 29rem from 1400px, where every title fits on one
+   line (the longest, "Counterfactuals, conditional forecasts, and
+   structural scenarios", is ~380px at .8rem). 1400px catches 1440px
+   laptops, and the content column there already matches the wide-screen
+   layout, which the 90rem container caps. Below 1400px the longest titles
+   wrap onto a second line, never a third.
+
+   shibuya sizes the main column as 100% minus the side columns (the left
+   one alone below 1280px, plus the 16rem right-hand page toc from 1280px),
+   so the main width is derived from the same variable or the columns
+   overflow the container. */
+:root {
+    --impulso-lside-width: 20rem;
+}
+
+@media (min-width: 1280px) {
+    :root {
+        --impulso-lside-width: 22rem;
+    }
+}
+
+@media (min-width: 1400px) {
+    :root {
+        --impulso-lside-width: 29rem;
+    }
+}
+
+@media (min-width: 768px) {
+    .sy-lside {
+        width: var(--impulso-lside-width);
+    }
+
+    .sy-main {
+        width: calc(100% - var(--impulso-lside-width));
+    }
+}
+
+@media (min-width: 1280px) {
+    .sy-main {
+        width: calc(100% - var(--impulso-lside-width) - 16rem);
+    }
+}
+
+.globaltoc > ul {
+    font-size: 0.8rem;
+}
+
+.globaltoc li {
+    margin: 0.4rem 0;
+}
+
+.globaltoc .caption {
+    font-size: 0.72rem;
+}
