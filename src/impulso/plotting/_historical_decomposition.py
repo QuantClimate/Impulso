@@ -48,8 +48,9 @@ def plot_historical_decomposition(
     fig.suptitle("Historical Decomposition")
 
     time_idx = med.index
-    # Bars span one sampling step; matplotlib date units are days.
-    width = float(np.median(np.diff(mdates.date2num(time_idx)))) if len(time_idx) > 1 else 1.0
+    # Bars span the shortest sampling step (matplotlib date units are days), so uneven
+    # month/quarter lengths never make neighbouring bars overlap.
+    width = float(np.min(np.diff(mdates.date2num(time_idx)))) if len(time_idx) > 1 else 1.0
     for i, resp in enumerate(result.var_names):
         panel = med[resp].values  # (T, n_shocks)
         bottom_pos = None
