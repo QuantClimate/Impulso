@@ -27,15 +27,14 @@ def plot_irf(
     med = result.median()
     hdi = result.hdi()
     var_names = variables or result.var_names
-    n_vars = len(var_names)
+    shock_names = result.shock_names
 
-    fig, axes = plt.subplots(n_vars, n_vars, figsize=figsize, squeeze=False)
+    fig, axes = plt.subplots(len(var_names), len(shock_names), figsize=figsize, squeeze=False)
     fig.suptitle("Impulse Response Functions")
 
     horizons = range(result.horizon + 1)
-    shock_names = result.shock_names
     for i, resp in enumerate(var_names):
-        for j, shock in enumerate(shock_names[:n_vars]):
+        for j, shock in enumerate(shock_names):
             ax = axes[i][j]
             ax.set_title(f"{shock} -> {resp}", fontsize=9)
             ax.axhline(0, color="grey", linewidth=0.5, linestyle="--")

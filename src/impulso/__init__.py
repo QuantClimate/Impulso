@@ -10,6 +10,8 @@ from impulso.spec import VAR
 if TYPE_CHECKING:
     from types import ModuleType
 
+    from impulso._conjugate import ar1_residual_sd
+    from impulso._design import build_lag_design_matrix
     from impulso._granger import toda_yamamoto
     from impulso._linalg import lag_matrices
     from impulso._ma import compute_ma_phi
@@ -46,7 +48,7 @@ if TYPE_CHECKING:
     from impulso.sv.fitted import FittedSV
     from impulso.sv.priors import SVDefaultPrior
     from impulso.sv.spec import StochasticVolatility
-    from impulso.volatility import Constant
+    from impulso.volatility import Constant, InnovationScalePrior
 
 __all__ = [
     "VAR",
@@ -70,6 +72,7 @@ __all__ = [
     "HistoricalDecompositionResult",
     "IRFResult",
     "IdentifiedVAR",
+    "InnovationScalePrior",
     "IntegrationOrderResult",
     "LagOrderResult",
     "LongRunRestriction",
@@ -94,6 +97,8 @@ __all__ = [
     "VolatilityResult",
     "ZeroSignRestriction",
     "adf_test",
+    "ar1_residual_sd",
+    "build_lag_design_matrix",
     "compare_evidence",
     "compute_ma_phi",
     "enable_runtime_checks",
@@ -145,6 +150,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "VolatilityResult": "impulso.results",
     "SVForecastResult": "impulso.results",
     "Constant": "impulso.volatility",
+    "InnovationScalePrior": "impulso.volatility",
     "Gaussian": "impulso.observation",
     "StudentT": "impulso.observation",
     "ErrorDistribution": "impulso.protocols",
@@ -153,6 +159,8 @@ _LAZY_IMPORTS: dict[str, str] = {
     "toda_yamamoto": "impulso._granger",
     "compute_ma_phi": "impulso._ma",
     "lag_matrices": "impulso._linalg",
+    "ar1_residual_sd": "impulso._conjugate",
+    "build_lag_design_matrix": "impulso._design",
 }
 """Map of lazily-exported name to the module that defines it.
 

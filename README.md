@@ -1,17 +1,15 @@
 # Impulso
 
-[![Release](https://img.shields.io/github/v/release/thomaspinder/impulso)](https://img.shields.io/github/v/release/thomaspinder/impulso)
-[![Build status](https://img.shields.io/github/actions/workflow/status/thomaspinder/impulso/main.yml?branch=main)](https://github.com/thomaspinder/impulso/actions/workflows/main.yml?query=branch%3Amain)
-[![codecov](https://codecov.io/gh/thomaspinder/impulso/branch/main/graph/badge.svg)](https://codecov.io/gh/thomaspinder/impulso)
-[![Commit activity](https://img.shields.io/github/commit-activity/m/thomaspinder/impulso)](https://img.shields.io/github/commit-activity/m/thomaspinder/impulso)
-[![License](https://img.shields.io/github/license/thomaspinder/impulso)](https://img.shields.io/github/license/thomaspinder/impulso)
+[![Release](https://img.shields.io/github/v/release/QuantClimate/Impulso)](https://github.com/QuantClimate/Impulso/releases)
+[![Build status](https://img.shields.io/github/actions/workflow/status/QuantClimate/Impulso/main.yml?branch=main)](https://github.com/QuantClimate/Impulso/actions/workflows/main.yml?query=branch%3Amain)
+[![codecov](https://codecov.io/gh/QuantClimate/Impulso/branch/main/graph/badge.svg)](https://codecov.io/gh/QuantClimate/Impulso)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/QuantClimate/Impulso)](https://github.com/QuantClimate/Impulso/commits/main)
+[![License](https://img.shields.io/github/license/QuantClimate/Impulso)](https://github.com/QuantClimate/Impulso/blob/main/LICENSE)
 
 Bayesian Vector Autoregression (VAR) in Python.
 
-> 🚧 **Experimental — under heavy development.** This project is an experiment in AI-driven software development. The vast majority of the code, tests, and documentation were written by AI (Claude Code). Humans direct architecture, priorities, and design decisions, but have not reviewed most of the code line-by-line. Treat this accordingly — there will be bugs, rough edges, and things that don't work.
-
 <section class="consulting-cta">
-    <p>We currently have some <strong>availability for consulting</strong> on how Bayesian modelling, vector autoregressions, and impulso can be integrated into your team's macroeconomic and financial forecasting work. If this sounds relevant, <a href="https://calendly.com/hello-1761-izqw/15-minute-meeting-clone-1">book an introductory call</a>. These calls are for consulting inquiries only. For technical usage questions and free community support, please use GitHub Discussions and the documentation.</p>
+    <p>We currently have some <strong>availability for consulting</strong> on how Bayesian modelling, vector autoregressions, and impulso can be integrated into your team's macroeconomic and financial forecasting work. If this sounds relevant, <a href="https://calendly.com/hello-1761-izqw/15-minute-meeting-clone-1">book an introductory call</a>. These calls are for consulting inquiries only. For technical usage questions and free community support, please use <a href="https://github.com/QuantClimate/Impulso/issues">GitHub Issues</a> and the documentation.</p>
 </section>
 
 ## Overview
@@ -33,14 +31,16 @@ VARData → VAR.fit() → FittedVAR → .set_identification_strategy() → Ident
 
 ### Key Features
 
-- **Full Bayesian inference** via PyMC (NUTS sampling, automatic diagnostics)
-- **Minnesota priors** for regularization in high-dimensional VARs
+- **Full Bayesian inference** via PyMC's No-U-Turn Sampler (NUTS), with automatic diagnostics
+- **Minnesota priors** for regularization in high-dimensional VARs, with cross-lag scaling by relative variable scale (ADR-0015) and a per-variable prior mean on each own first lag (`own_lag_mean`) on both `MinnesotaPrior` and the conjugate `NIWPrior`
+- **Per-variable innovation priors**: Override the innovation scale prior for individual variables
 - **Flexible identification schemes**: Recursive (Cholesky), sign restrictions
 - **Forecasting**: Point forecasts, credible intervals, and scenario analysis
 - **Impulse response functions** (IRFs) with uncertainty quantification
 - **Forecast error variance decomposition** (FEVD)
 - **Historical decomposition** of variables into structural shocks
 - **Dynamic multipliers**: Response of endogenous variables to exogenous (VARX) drivers
+- **Embeddable VARs**: Build a VAR inside an existing PyMC model with `VAR.build_in_model`, with symbolic observed data or latent endogenous series generated in the model under a stationarity constraint, then wrap the posterior with `FittedVAR.from_posterior` (see ADR-0016). `VAR.compile_for_numpyro` compiles the same VAR for use inside a NumPyro model (see ADR-0018)
 - **Extensible protocols**: Plug in custom priors, samplers, and identification schemes
 - **Type-safe**: Frozen Pydantic models with full type hints
 
@@ -79,6 +79,22 @@ sampler = NUTSSampler(nuts_sampler="nutpie")   # or "pymc"
 fitted = var.fit(data, sampler=sampler)
 ```
 
+### A VAR inside a NumPyro model
+
+`VAR.compile_for_numpyro` compiles a VAR's PyMC model to JAX so that a [NumPyro](https://num.pyro.ai/) model can call it. It needs JAX and NumPyro, in the optional `numpyro` extra:
+
+```bash
+pip install "impulso[numpyro]"
+```
+
+Or with uv:
+
+```bash
+uv add impulso --extra numpyro
+```
+
+The tutorial [A VAR Inside a NumPyro Model](https://impulso.quantclimate.com/tutorials/var-in-numpyro.html) walks through compiling, sampling with NumPyro's NUTS and handing the posterior to `FittedVAR`.
+
 ## Quick Start
 
 ```python
@@ -111,11 +127,11 @@ fevd.plot()
 
 ## Documentation
 
-Full documentation, tutorials, and API reference: [https://thomaspinder.github.io/Impulso](https://thomaspinder.github.io/Impulso)
+Full documentation, tutorials, and API reference: [https://impulso.quantclimate.com](https://impulso.quantclimate.com)
 
 ## Development
 
-See [CLAUDE.md](CLAUDE.md) for development setup, testing, and contribution guidelines.
+See [AGENTS.md](AGENTS.md) for development setup, testing, and contribution guidelines.
 
 ## License
 
@@ -130,6 +146,6 @@ If you use impulso in your research, please cite:
   author = {Pinder, Thomas},
   title = {impulso: Bayesian Vector Autoregression in Python},
   year = {2026},
-  url = {https://github.com/thomaspinder/impulso}
+  url = {https://github.com/QuantClimate/Impulso}
 }
 ```

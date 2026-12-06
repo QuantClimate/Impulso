@@ -10,7 +10,6 @@
 #     display_name: Python 3
 #     language: python
 #     name: python3
-#     path: /Users/thomaspinder/Library/Jupyter/kernels/python3
 # ---
 
 # %% [markdown]
@@ -116,7 +115,7 @@ for col in df.columns:
 # ±10°C) dominates the raw series but is absent from the anomalies, leaving only the day-to-day
 # fluctuations driven by passing weather systems.
 
-# %%
+# %% mystnb={"image": {"alt": "Four weather series from the Cabauw mast: raw data with fitted seasonal cycles on the left, and the deseasonalised anomalies the VAR models on the right."}}
 fig, axes = plt.subplots(4, 2, figsize=(10, 7), sharex="col")
 units = {"pressure": "hPa", "wind": "m/s", "temperature": "C", "humidity": "%"}
 
@@ -218,7 +217,7 @@ identified
 # capture the full lifecycle of a typical synoptic weather event. The shaded band is
 # the 94% posterior credible interval.
 
-# %%
+# %% mystnb={"image": {"alt": "IRF grid over 14 days with 94% bands: a pressure shock lowers wind, temperature, and humidity over 2-5 days, and a warmth shock persistently lowers humidity."}}
 irf = identified.impulse_response(horizon=14)
 fig = irf.plot()
 
@@ -236,7 +235,7 @@ fig = irf.plot()
 # for one variable into contributions from shocks to all four variables, over a 14-day
 # horizon.
 
-# %%
+# %% mystnb={"image": {"alt": "FEVD panels over 14 days: each variable's forecast errors are mostly self-driven, with pressure contributing visibly to wind and humidity."}}
 fevd = identified.fevd(horizon=14)
 fig = fevd.plot()
 
@@ -255,13 +254,21 @@ fig = fevd.plot()
 # Contributions carry forward through the lag dynamics, so a shock keeps contributing
 # beyond the day it strikes. This lets you answer narrative questions — for instance,
 # which shocks drove a particular cold snap or an unusually calm week?
+#
+# Six years of daily bars would be far narrower than a pixel, so we pass `start` and `end`
+# to look at one such cold snap: late January to early March 2021. The window only
+# slices the output; contributions are still propagated from the start of the sample.
 
-# %%
-hd = identified.historical_decomposition()
-hd.plot()
+# %% mystnb={"image": {"alt": "Historical decomposition for late January to early March 2021: stacked per-shock contributions with the posterior median total deviation overlaid; the mid-February cold snap is booked almost entirely to temperature's own shock."}}
+hd = identified.historical_decomposition(start=pd.Timestamp("2021-01-25"), end=pd.Timestamp("2021-03-07"))
+fig = hd.plot()
 
 # %% [markdown]
-# Each panel shows the propagated median contribution of each structural shock as stacked bars, with the black line marking the posterior median of the variable's total deviation from its deterministic baseline — by construction, the per-draw contributions sum exactly to that deviation. The bars need not visually reach the line: bars are per-shock medians while the line is the median of their sum, so a gap between them signals posterior uncertainty about *which* shock to credit, not a failure of the decomposition. The attribution pattern mirrors the FEVD. Each variable's deviations are dominated by its own colour — pressure almost entirely so, wind with a contrasting undercurrent from pressure (the mechanical link between pressure gradients and wind speed), temperature mostly self-driven through surface heat storage, and humidity the most mixed panel, with pressure and temperature contributions reflecting frontal passages and the Clausius–Clapeyron effect. Because contributions propagate through the lag dynamics, a large synoptic event keeps contributing for several days after it strikes rather than being booked to a single day, and reading across panels for the same period shows how one event travels down the causal chain from pressure to humidity.
+# Each panel shows the propagated median contribution of each structural shock as stacked bars, with the black line marking the posterior median of the variable's total deviation from its deterministic baseline — by construction, the per-draw contributions sum exactly to that deviation. The bars need not visually reach the line: bars are per-shock medians while the line is the median of their sum, so a gap between them signals posterior uncertainty about *which* shock to credit, not a failure of the decomposition. The attribution pattern mirrors the FEVD. Each variable's deviations are dominated by its own colour — pressure almost entirely so, wind with a contrasting undercurrent from pressure (the mechanical link between pressure gradients and wind speed), temperature mostly self-driven through surface heat storage, and humidity the most mixed panel, with pressure, wind, and temperature all contributing a few percentage points.
+#
+# The window answers the cold-snap question directly. From 7 February temperature sits about 10°C below normal for a week, and almost all of that deviation is booked to temperature's own shock: the cold arrived as a temperature surprise, not as the downstream effect of a pressure or wind shock, though the pressure contribution adds up to about 2°C of extra cold as a high builds. That high takes pressure from below normal to about 23 hPa above normal on 13 February, again almost entirely its own shock, and while it lasts the pressure contribution pulls wind down by about 2 m/s, largely offset by wind's own shock. Humidity shows the Clausius–Clapeyron effect: the cold temperature shock pushes relative humidity *up* by several points, against a larger negative contribution from humidity's own shock.
+#
+# Because contributions propagate through the lag dynamics, an event keeps contributing for several days after it strikes rather than being booked to a single day, and reading across panels shows it travelling down the causal chain. The high's drying contribution to humidity peaks on 14 February, a day after pressure itself, and is still visible on the 16th and 17th, after pressure has returned to normal.
 #
 # ## Summary
 #
@@ -280,7 +287,3 @@ hd.plot()
 # economics or finance. The same workflow applies to any domain where you can defend a
 # contemporaneous causal ordering. For identification schemes that do not rely on a
 # recursive ordering, Impulso also supports sign restrictions via `SignRestriction`.
-#
-# <section class="consulting-cta">
-#     <p>We currently have some <strong>availability for consulting</strong> on how Bayesian modelling, vector autoregressions, and impulso can be integrated into your team's macroeconomic and financial forecasting work. If this sounds relevant, <a href="https://calendly.com/hello-1761-izqw/15-minute-meeting-clone-1">book an introductory call</a>. These calls are for consulting inquiries only. For technical usage questions and free community support, please use GitHub Discussions and the documentation.</p>
-# </section>

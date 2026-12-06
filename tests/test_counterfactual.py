@@ -345,7 +345,7 @@ class TestGuards:
 
 
 class TestNaNShockMatrixGuard:
-    """#187: NaN draws are named, not left to LAPACK or to silent NaN output."""
+    """NaN draws are named, not left to LAPACK or to silent NaN output."""
 
     def test_nan_draws_error_before_the_inverse(self, identified_long_run_nan_draws):
         with (
@@ -372,6 +372,13 @@ class TestDisplaySlice:
         sub = identified_2v.counterfactual(shocks=edit, start=idx[50], end=idx[120]).idata.posterior_predictive
         np.testing.assert_array_equal(sub["counterfactual"].values, full["counterfactual"].values[:, :, 50:121])
         np.testing.assert_array_equal(sub["actual"].values, full["actual"].values[50:121])
+
+    @pytest.mark.parametrize("window", ["inverted", "before_sample"])
+    def test_empty_window_errors(self, identified_2v, var_data_2v, window):
+        idx = var_data_2v.index[1:]
+        start, end = (idx[50], idx[20]) if window == "inverted" else (None, var_data_2v.index[0])
+        with pytest.raises(ValueError, match="empty output window"):
+            identified_2v.counterfactual(shocks=[], start=start, end=end)
 
 
 class TestResultSurface:
@@ -412,7 +419,7 @@ class TestPlot:
 
 
 class TestHeavyTailedErrorsAreExactlyInvariant:
-    """counterfactual and historical_decomposition need no t guard (issue #152).
+    """counterfactual and historical_decomposition need no t guard.
 
     Both back out realised structural shocks as `eps = P^-1 u` and
     re-propagate `P eps`, so rescaling `P -> cP` cancels exactly. The

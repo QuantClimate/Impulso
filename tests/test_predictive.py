@@ -1,4 +1,4 @@
-"""Tests for the prior- and posterior-predictive APIs (issue #56)."""
+"""Tests for the prior- and posterior-predictive APIs."""
 
 import subprocess
 import sys
@@ -13,6 +13,7 @@ matplotlib.use("Agg")
 
 from impulso import VAR, VARData
 from impulso._arviz_compat import ARVIZ_V1
+from impulso._conjugate import ar1_residual_sd
 from impulso._lag_selection import select_lag_order
 from impulso._residuals import fitted_values, reduced_form_residuals
 from impulso.fitted import FittedVAR
@@ -113,6 +114,29 @@ def var_data_2v_correlated():
 
 
 @pytest.fixture
+def var_data_2v_vol_shift():
+    """`var_data_2v`'s DGP, but the shock scale steps from 0.1 to 0.4 halfway.
+
+    `var_data_2v` is homoskedastic, so a stochastic-volatility fit has almost
+    no per-t variation in Sigma_t to track. The replicate-spread correlation
+    then sat near 0.47, around its 0.4 bar, and flipped with runner-level
+    numerics. With a real volatility shift it sits near 0.96, while a pooled
+    covariance still scores near 0.
+    """
+    rng = np.random.default_rng(42)
+    T, n = 200, 2
+    y = np.zeros((T, n))
+    for t in range(1, T):
+        scale = 0.1 if t < T // 2 else 0.4
+        y[t] = 0.5 * y[t - 1] + rng.standard_normal(n) * scale
+    return VARData(
+        endog=y,
+        endog_names=["y1", "y2"],
+        index=pd.date_range("2000-01-01", periods=T, freq="QS"),
+    )
+
+
+@pytest.fixture
 def fitted_2v(synthetic_idata_2v, var_data_2v):
     """FittedVAR over the synthetic 2-var posterior — no MCMC."""
     return FittedVAR(
@@ -178,7 +202,7 @@ class TestPriorPredictive:
         assert idata.prior["B_exog"].shape == (1, 10, 2, 1)
 
     def test_b_exog_draws_use_the_scale_adaptive_prior(self, var_data_2v_exog):
-        """The simulated `B_exog` spreads at `_exog_prior_sigma`, not at 1 (#192).
+        """The simulated `B_exog` spreads at `_exog_prior_sigma`, not at 1.
 
         `_build_pymc_model` owns the scaled exog prior, so the graph this
         method draws from is the graph `fit` samples. Were the scaling to
@@ -188,7 +212,7 @@ class TestPriorPredictive:
         idata = VAR(lags=1).prior_predictive(var_data_2v_exog, draws=4000, random_seed=0)
 
         expected = _exog_prior_sigma(
-            var_data_2v_exog.endog,
+            ar1_residual_sd(var_data_2v_exog.endog),
             var_data_2v_exog.exog[1:],
             100.0,
         )
@@ -351,6 +375,31 @@ class TestPosteriorPredictive:
         assert ppc.posterior_predictive["obs"].shape == (1, 40, 199, 2)
         assert np.isfinite(ppc.posterior_predictive["obs"].values).all()
 
+    def test_student_t_replicates_have_heavy_tailed_innovations(self, var_data_2v):
+        """Under StudentT(nu=5) the innovation variance is nu/(nu-2) = 5/3, as in `forecast`.
+
+        Variance alone cannot tell a t(5) from a variance-matched Gaussian, so the
+        tail mass is pinned too (issue #232). Kurtosis would not do: a t(5)
+        sample kurtosis has infinite variance.
+        """
+        import xarray as xr
+
+        from impulso._arviz_compat import make_idata
+        from impulso.observation import StudentT
+
+        c, d, n = 1, 400, 2
+        posterior = xr.Dataset({
+            "B": (("chain", "draw", "var", "coeff"), np.zeros((c, d, n, n))),
+            "intercept": (("chain", "draw", "var"), np.zeros((c, d, n))),
+            "L": (("chain", "draw", "var1", "var2"), np.broadcast_to(np.eye(n), (c, d, n, n)).copy()),
+            "nu": (("chain", "draw"), np.full((c, d), 5.0)),
+        })
+        fitted = FittedVAR.from_posterior(make_idata(posterior=posterior), var_data_2v, 1, error_dist=StudentT(nu=5.0))
+        replicates = fitted.posterior_predictive(seed=0).posterior_predictive["obs"].values
+        assert replicates.var() == pytest.approx(5 / 3, rel=0.05)
+        # P(|t_5| > 4) = 0.01032 (scipy.stats.t.sf); a Gaussian with variance 5/3 gives 0.00195.
+        assert (np.abs(replicates) > 4.0).mean() == pytest.approx(0.01032, rel=0.15)
+
     def test_plot_ppc_smoke(self, fitted_2v):
         ppc = fitted_2v.posterior_predictive(seed=0)
 
@@ -437,6 +486,25 @@ class TestPredictiveAgainstPyMC:
             atol=0.05 * np.abs(theirs_cov).max(),
         )
 
+        # Moments 1-2 are shape-blind: a variance-matched Student-t passes them
+        # (issue #232). Standardise by each draw's own L so each pool is iid N(0, I)
+        # under the null, then compare excess kurtosis and the full marginal.
+        from scipy import stats
+
+        L = fitted.idata.posterior["L"].values[:, :, np.newaxis]  # (C, D, 1, n, n)
+        ours_eps = np.linalg.solve(L, (ours - mu)[..., np.newaxis])[..., 0].reshape(-1, 2)
+        theirs_eps = np.linalg.solve(L, (theirs - mu)[..., np.newaxis])[..., 0].reshape(-1, 2)
+
+        # Excess kurtosis of N iid normals has SE sqrt(24 / N); the difference of two
+        # pools has SE sqrt(48 / N). 6 SE + 0.02 slack is ~0.17 at N = 79,600, against
+        # ~1.9 for a t(7) pool. The KS p-value is uniform under the null.
+        kurt_tol = 6.0 * np.sqrt(48.0 / ours_eps.shape[0]) + 0.02
+        for i in range(2):
+            ours_k = stats.kurtosis(ours_eps[:, i], bias=False)
+            theirs_k = stats.kurtosis(theirs_eps[:, i], bias=False)
+            assert abs(ours_k - theirs_k) < kurt_tol, f"excess kurtosis {ours_k:.4f} vs {theirs_k:.4f}"
+            assert stats.ks_2samp(ours_eps[:, i], theirs_eps[:, i]).pvalue > 1e-6
+
     @pytest.mark.slow
     def test_observed_falls_within_the_posterior_band(self, var_data_2v):
         from impulso.samplers import NUTSSampler
@@ -452,7 +520,7 @@ class TestPredictiveAgainstPyMC:
         assert covered.mean() >= 0.85
 
     @pytest.mark.slow
-    def test_stochastic_volatility_innovations_vary_with_t(self, var_data_2v):
+    def test_stochastic_volatility_innovations_vary_with_t(self, var_data_2v_vol_shift):
         """Under SV the replicate spread must track the model's own Sigma_t.
 
         This is the assertion behind the volatility-seam deviation: the
@@ -466,14 +534,14 @@ class TestPredictiveAgainstPyMC:
         sampler = NUTSSampler(
             draws=30, tune=30, chains=1, cores=1, random_seed=0, progressbar=False, nuts_sampler="pymc"
         )
-        fitted = VAR(lags=1, volatility=StochasticVolatility()).fit(var_data_2v, sampler=sampler)
+        fitted = VAR(lags=1, volatility=StochasticVolatility()).fit(var_data_2v_vol_shift, sampler=sampler)
 
         ppc = fitted.posterior_predictive(seed=0).posterior_predictive["obs"].values
         assert np.isfinite(ppc).all()
 
         posterior = fitted.idata.posterior
-        T = var_data_2v.endog.shape[0] - 1
-        mu = fitted_values(posterior, var_data_2v, 1)
+        T = var_data_2v_vol_shift.endog.shape[0] - 1
+        mu = fitted_values(posterior, var_data_2v_vol_shift, 1)
         empirical_sd = (ppc - mu).std(axis=(0, 1))  # (T, n)
 
         L_path = fitted.volatility.cholesky_path(posterior, T=T)  # (C, D, T, n, n)

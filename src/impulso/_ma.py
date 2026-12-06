@@ -1,4 +1,4 @@
-"""MA coefficient recursion shared by IRF/FEVD computation and SignRestriction.
+"""MA coefficient recursion shared by IRF/FEVD computation and ZeroSignRestriction.
 
 The structural identity behind impulse-response and forecast-error-variance
 analysis is the moving-average representation of a VAR:

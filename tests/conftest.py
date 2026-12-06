@@ -1,10 +1,13 @@
 """Shared test fixtures for Impulso."""
 
+from collections.abc import Sequence
+
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 
+from impulso import ar1_residual_sd
 from impulso._arviz_compat import get_group_dataset, make_idata
 from impulso.data import VARData
 
@@ -34,12 +37,6 @@ def endog_names():
 
 
 # --------------- VARData fixtures ---------------
-
-
-@pytest.fixture
-def var_data_3v(sample_endog, sample_index, endog_names):
-    """VARData with 3 endogenous variables, 100 obs."""
-    return VARData(endog=sample_endog, endog_names=endog_names, index=sample_index)
 
 
 @pytest.fixture
@@ -293,25 +290,18 @@ def synthetic_sv_idata_2v():
     """Synthetic InferenceData mimicking a fitted multivariate SV model.
 
     Shape: 2 chains, 50 draws, T=20, n_vars=2.
-    Contains: h (2, 50, 20, 2), R_chol (2, 50, 2, 2), v0_h, v1_h, v0_mu,
-    v1_mu, v0_sigma_eta, v1_sigma_eta.
+    Contains: h (2, 50, 20, 2), R_chol (2, 50, 2, 2), v0_h, v1_h,
+    v0_sigma_eta, v1_sigma_eta.
 
-    Respects the composition `build_pymc_latent` actually registers under
-    random-walk dynamics: `h[..., i] == v{i}_h + v{i}_mu`, with `v{i}_h`
-    the level-free path and `v{i}_mu` a nonzero per-variable level. An
-    earlier version of this fixture set `v{i}_h = h[..., i]` *and* a
-    nonzero `v{i}_mu`, which asserts `mu_i == 0` — the exact assumption
-    the #241 forecast bug made, so every test built on it was blind to
-    the whole family of level bugs.
+    Respects the composition `build_pymc_latent` registers:
+    `h[..., i] == v{i}_h`, with a nonzero log-vol level so a forecast that
+    drops or re-adds a level is caught.
     """
     rng = np.random.default_rng(0)
     n_chains, n_draws, T, n_vars = 2, 50, 20, 2
 
-    # Level-free per-variable RW paths and their separate levels.
-    v_h = rng.standard_normal((n_chains, n_draws, T, n_vars)) * 0.3
-    v_mu = rng.standard_normal((n_chains, n_draws, n_vars)) - 1.0
-    # The invariant: the stacked in-sample log-vol is path + level.
-    h = v_h + v_mu[:, :, None, :]
+    level = rng.standard_normal((n_chains, n_draws, 1, n_vars)) - 1.0
+    h = rng.standard_normal((n_chains, n_draws, T, n_vars)) * 0.3 + level
 
     R_chol = np.zeros((n_chains, n_draws, n_vars, n_vars))
     for c in range(n_chains):
@@ -324,11 +314,104 @@ def synthetic_sv_idata_2v():
     posterior = xr.Dataset({
         "h": (("chain", "draw", "time", "variable"), h),
         "R_chol": (("chain", "draw", "i", "j"), R_chol),
-        "v0_h": (("chain", "draw", "time"), v_h[:, :, :, 0]),
-        "v1_h": (("chain", "draw", "time"), v_h[:, :, :, 1]),
-        "v0_mu": (("chain", "draw"), v_mu[:, :, 0]),
-        "v1_mu": (("chain", "draw"), v_mu[:, :, 1]),
+        "v0_h": (("chain", "draw", "time"), h[:, :, :, 0]),
+        "v1_h": (("chain", "draw", "time"), h[:, :, :, 1]),
         "v0_sigma_eta": (("chain", "draw"), np.abs(rng.standard_normal((n_chains, n_draws)))),
         "v1_sigma_eta": (("chain", "draw"), np.abs(rng.standard_normal((n_chains, n_draws)))),
     })
     return make_idata(posterior=posterior)
+
+
+# --------------- VAR compiled for NumPyro ---------------
+
+
+@pytest.fixture
+def numpyro():
+    """The `numpyro` module. Skips the test unless JAX and NumPyro are installed."""
+    pytest.importorskip("jax")
+    return pytest.importorskip("numpyro")
+
+
+@pytest.fixture
+def two_series_endog(rng):
+    """Endogenous data of the two observed series `y1` and `y2`: 40 standard-normal rows, drawn from `rng`."""
+    return rng.standard_normal((40, 2))
+
+
+@pytest.fixture
+def build_in_model_arguments():
+    """A function giving `VAR.build_in_model`'s arguments other than `endog`, for a VAR on `y1` and `y2`.
+
+    The function takes `endog`, the two observed columns, and `n_lags`, and
+    the keyword options:
+
+    - `n_latent`: latent series `b0, b1, ...` ahead of `y1` and `y2`, each
+      with scale 1.
+    - `exogenous_regressors`: two regressors `x1` and `x2` with standard
+      deviations 0.5 and 3, so the exogenous prior's scaling by each
+      regressor's standard deviation (ADR-0012) matters. Every call draws the
+      same values.
+    - `intercept_equations`, passed on as it is.
+
+    `VAR.compile_for_numpyro` takes the same arguments.
+    """
+
+    def arguments(
+        endog: np.ndarray,
+        n_lags: int,
+        *,
+        n_latent: int = 0,
+        exogenous_regressors: bool = False,
+        intercept_equations: Sequence[str] | None = None,
+    ) -> dict:
+        latent_names = [f"b{i}" for i in range(n_latent)]
+        kwargs = {
+            "exog": None,
+            "n_lags": n_lags,
+            "endog_names": [*latent_names, "y1", "y2"],
+            "endog_scales": np.concatenate([np.ones(n_latent), ar1_residual_sd(endog)]),
+        }
+        if latent_names:
+            kwargs["latent_names"] = latent_names
+        if exogenous_regressors:
+            exog_rng = np.random.default_rng(7)
+            kwargs["exog"] = exog_rng.standard_normal((endog.shape[0], 2)) * np.array([0.5, 3.0])
+            kwargs["exog_names"] = ["x1", "x2"]
+        if intercept_equations is not None:
+            kwargs["intercept_equations"] = list(intercept_equations)
+        return kwargs
+
+    return arguments
+
+
+@pytest.fixture
+def build_pymc_model():
+    """A function that builds a VAR in PyMC with `build_in_model` and returns the `pymc.Model`.
+
+    It takes the `VAR`, `endog` and `build_in_model`'s other arguments, and
+    gives `build_in_model` a symbolic tensor holding `endog`.
+    """
+
+    def build(spec, endog: np.ndarray, kwargs: dict):
+        import pymc as pm
+        import pytensor
+
+        with pm.Model() as model:
+            spec.build_in_model(endog=pytensor.shared(endog), **kwargs)
+        return model
+
+    return build
+
+
+@pytest.fixture
+def observed_endog_model():
+    """A function from a compiled NumPyro block to a NumPyro model function that passes observed data to the
+    block as `endog`."""
+
+    def numpyro_model_for(block):
+        def model(endog):
+            return block(endog)
+
+        return model
+
+    return numpyro_model_for

@@ -28,12 +28,6 @@ irf = identified.impulse_response(horizon=20)
 irf.plot()
 ```
 
-
-<section class="consulting-cta">
-    <p>We currently have some <strong>availability for consulting</strong> on how Bayesian modelling, vector autoregressions, and impulso can be integrated into your team's macroeconomic and financial forecasting work. If this sounds relevant, <a href="https://calendly.com/hello-1761-izqw/15-minute-meeting-clone-1">book an introductory call</a>. These calls are for consulting inquiries only. For technical usage questions and free community support, please use GitHub Discussions and the documentation below.</p>
-</section>
-
-
 ## Features
 
 - **Validated data containers** — `VARData` catches shape mismatches, missing values, and type errors at construction time
@@ -41,8 +35,8 @@ irf.plot()
 - **Economist-friendly API** — think in variables and lags, not tensors and MCMC chains
 - **Minnesota prior** — smart defaults with tunable hyperparameters for shrinkage
 - **Automatic lag selection** — AIC, BIC, and Hannan-Quinn criteria
-- **PyMC backend** — full Bayesian estimation with NUTS sampling
-- **Probabilistic forecasts** — posterior median, HDI credible intervals, tidy DataFrames
+- **PyMC backend** — full Bayesian estimation with the No-U-Turn Sampler (NUTS)
+- **Probabilistic forecasts** — posterior median, HDI credible intervals, pandas DataFrames
 - **Structural identification** — Cholesky and sign restriction schemes
 - **Built-in plotting** — IRF, FEVD, forecast, and historical decomposition plots
 

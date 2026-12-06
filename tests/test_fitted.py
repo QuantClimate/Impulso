@@ -163,6 +163,7 @@ class TestFittedVARFast:
 
 
 class TestFittedVARVolatility:
+    @pytest.mark.slow
     def test_fitted_var_carries_volatility(self, var_data_2v):
         """FittedVAR must expose the volatility process used at fit time."""
         from impulso.protocols import VolatilityProcess
@@ -177,6 +178,7 @@ class TestFittedVARVolatility:
         assert isinstance(fitted.volatility, Constant)
         assert fitted.volatility.name == "constant"
 
+    @pytest.mark.slow
     def test_fitted_var_volatility_round_trips_explicit(self, var_data_2v):
         """A custom Constant() instance passed to VAR is preserved on FittedVAR."""
         from impulso.samplers import NUTSSampler
@@ -296,7 +298,7 @@ class TestFittedVarSigmaDispatch:
 
 
 class TestExogCoefficientRecovery:
-    """Regression for #192: B_exog must survive a small-scale regressor.
+    """B_exog must survive a small-scale regressor.
 
     The old prior was `Normal(0, 1)` in coefficient space regardless of the
     data. On this DGP the true coefficient is 50 (the regressor has sd 0.01,
@@ -365,7 +367,7 @@ class TestExogCoefficientRecovery:
 
 
 class TestErrorDistributionField:
-    """The `error_dist` field on FittedVAR (issue #152)."""
+    """The `error_dist` field on FittedVAR."""
 
     @pytest.fixture
     def gaussian_fitted(self, synthetic_idata_2v, var_data_2v):
@@ -492,7 +494,7 @@ class TestInnovationCovariance:
         `VAR` rejects `volatility="sv"` with `error_dist="student_t"` at spec
         level (ADR-0007), so the 5-dim branch is only reachable from a
         hand-built `FittedVAR` — but `innovation_covariance` documents and
-        handles the shape, so it is pinned here (issue #175).
+        handles the shape, so it is pinned here.
 
         The posterior is rigged so the answer is readable by eye: `R_chol` is
         the identity and `h = log(v)`, which makes `L_t = diag(exp(h_t / 2))`
@@ -518,7 +520,12 @@ class TestInnovationCovariance:
             "nu": (("chain", "draw"), nu),
         })
         data = VARData(
-            endog=np.zeros((T + 1, n_vars)),
+            # Placeholder: only the shape feeds `fitted.sigma()` below, which is
+            # computed from the hand-rigged posterior (`h`, `R_chol`, `nu`), not
+            # from `data.endog`. Must vary per column now that VARData rejects
+            # constant endog columns; an all-zero placeholder no
+            # longer qualifies.
+            endog=np.arange((T + 1) * n_vars, dtype=float).reshape(T + 1, n_vars),
             endog_names=["y1", "y2"],
             index=pd.date_range("2000-01-01", periods=T + 1, freq="MS"),
         )

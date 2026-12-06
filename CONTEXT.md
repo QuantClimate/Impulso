@@ -126,12 +126,28 @@ The conjugate Normal-Inverse-Wishart Minnesota prior consumed by `ConjugateVAR`,
 _Avoid_: conflating the two — different priors for different estimators.
 
 **Minnesota tightness (λ)**:
-The scalar controlling how hard all coefficients shrink toward the random-walk prior mean. Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
+The scalar controlling how hard all coefficients shrink toward the prior mean (a random walk unless `own_lag_mean` sets another mean for a variable's own first lag). Fixed on the NUTS path; the conjugate prior can instead treat it as a hyperparameter selected against the marginal likelihood, which makes selection a property of the prior's configuration rather than of the estimator.
 _Avoid_: bare "shrinkage" (ambiguous with cross-variable shrinkage).
 
 **Contribution space (`exog_prior_scale`)**:
 The units a prior on exogenous coefficients is stated in. Such a coefficient converts a regressor's units into a variable's, so a prior fixed in *coefficient* space is not a fixed belief — rescaling a regressor silently changes it. Stating the belief as a fraction of the variable's own residual scale is invariant to both (ADR-0012).
 _Avoid_: reading `exog_prior_scale` as a tightness — it runs the opposite direction from **Minnesota tightness (λ)**, and lowering it is what shrinks.
+
+**Embedded path (`build_in_model`)**:
+Registering a VAR into a PyMC model someone else owns, rather than the fresh model `fit` opens. There is one model-building path: `fit` and `prior_predictive` wrap it, so a standalone fit and an embedded VAR describe the same density. "Embedded" in the narrow sense, where the numpy-only steps and some spec options drop out, means a symbolic `endog` or any **latent endogenous series** (ADR-0016).
+_Avoid_: "custom VAR" or "VAR inside the MMM" for the mechanism: the host model is incidental. Avoid "prefix" as an Impulso option: namespacing comes from the caller's nested `pm.Model(name=...)`, and coordinates are not namespaced at all.
+
+**Compiled NumPyro block (`compile_for_numpyro`)**:
+A VAR whose PyMC model is built once by the embedded path and compiled to JAX, then called inside a NumPyro model with `endog`. A call adds the VAR's log-density to the NumPyro model and records `B`, `intercept`, `B_exog`, `L`, `nu` and `latent`, the recorded quantities, under their posterior-schema names. No NumPyro code is written for the VAR, so the PyMC model stays its only definition, and the route runs one way, PyMC to NumPyro (ADR-0018).
+_Avoid_: "NumPyro VAR" or "NumPyro backend": there is no second implementation, and `VAR.fit` does not sample with NumPyro.
+
+**Latent endogenous series**:
+An endogenous variable with no data, generated inside the model from its own VAR equation driven by standard-normal innovations (non-centred). Latent series lead the VAR ordering and the Cholesky ordering, so the observed block's likelihood is exact once it is conditioned on the latent innovations. A latent series is a full member of the VAR, not an exogenous input: it has lags, a shock, and coefficients in every equation.
+_Avoid_: "missing data" or "unobserved column": nothing is imputed, and a latent series is never passed in. Avoid "state" (state-space vocabulary for a model Impulso does not fit).
+
+**Latent block / stationarity constraint**:
+The latent-on-latent part of the lag coefficients: the latent equations' coefficients on latent lags, across all lags. The observed series are data, so this block alone decides whether a generated path explodes. The stationarity constraint restricts it to the region where its companion matrix has spectral radius below 1, and the posterior is the prior truncated to that region. For one latent series with one lag the block is the latent own lag alone and the region is the interval (−1, 1), so the constraint is a truncated own-lag prior, which prior predictive sampling respects. In every other case it is a Potential, which prior predictive sampling ignores (ADR-0017).
+_Avoid_: "stationary VAR" for the constraint: the observed equations are unconstrained. Avoid "stationarity pretest", which is the unrelated frequentist test run before specification.
 
 **Model evidence (`ModelEvidence`)**:
 The conjugate estimator's closed-form log marginal likelihood of the observed data. Because it accounts for any volatility rescaling it is a density over the observations themselves, so a break model and a homoscedastic model fitted to the same data are directly comparable. The NUTS path has no closed form and carries none.
@@ -184,6 +200,9 @@ _Avoid_: "extra lags" without saying they are untested; "corrected for non-stati
 - **Integration order** feeds **cointegration rank**: the Johansen test is only meaningful for series that are individually integrated, and it is conditioned on a lag order that `select_lag_order` supplies.
 - A **FittedVAR** answers **Granger causality** queries on its own — the coefficients are reduced-form and carry no time dimension, so neither an identification scheme nor an `at` is involved. The query never refits; it selects which of the already-fitted lags are tested.
 - **Toda-Yamamoto augmentation** consumes an **integration order**, fits the augmented lag order with a **ConjugateVAR**, and produces the same result object the `FittedVAR` query does — which is why the manual route is equivalent, and is the documented escape hatch for exogenous regressors, NUTS, and stochastic volatility.
+- A **VAR** registers itself into a host model through the **embedded path**. The host owns sampling. `FittedVAR.from_posterior` turns a posterior into a **FittedVAR** after checking the **posterior schema**, by exact unprefixed names against a `VARData`. An embedding caller must first return its posterior to that schema: strip the nested-model prefix, and supply a `VARData`, with a plug-in column (e.g. the posterior-mean path) standing in for each latent series (ADR-0016).
+- A **compiled NumPyro block** is the **embedded path** compiled for NumPyro: the compile step calls `build_in_model` with a symbolic `endog`, so the embedded path's refusals and caller obligations apply to it. The NumPyro model owns sampling. `FittedVAR.from_posterior` turns the NumPyro posterior into a **FittedVAR** once the block's `posterior_from_samples` has given it the **posterior schema**'s names and dimension names (ADR-0018).
+- A **latent endogenous series** exists only on the **embedded path**. Its **latent block** carries the **stationarity constraint**, and latent series require Gaussian errors and constant volatility.
 - A **ConjugateVAR** carries an **NIW prior** and optionally a **deterministic volatility break**; a **VAR** carries a **MinnesotaPrior** and a PyMC volatility process. Each estimator's fields accept only its compatible components, enforced by types and validators rather than a builder.
 
 ## Example dialogue
@@ -214,7 +233,7 @@ _Avoid_: "extra lags" without saying they are untested; "corrected for non-stati
 
 ## Conventions
 
-**Discriminator field on adapters**: adapters of the seams whose Protocol declares one — `VolatilityProcess`, `ErrorDistribution`, `SVDynamics`, plus the `ConjugateVolatility` base — declare their registry key as `name: Literal["x"] = "x"`, never `ClassVar`. `IdentificationScheme`, `Prior` and `Sampler` adapters carry no discriminator, because those Protocols do not declare one; they are selected by type or by an estimator-local registry instead. The Pydantic rationale and the class-level-access sharp edge are documented on `impulso._base`.
+**Discriminator field on adapters**: adapters of the seams whose Protocol declares one — `VolatilityProcess`, `ErrorDistribution`, `SVDynamics`, plus the `ConjugateVolatility` base — declare their registry key as `name: Literal["x"] = "x"`, never `ClassVar`. `IdentificationScheme`, `Prior` and `Sampler` adapters carry no discriminator, because those Protocols do not declare one; they are selected by type or by an estimator-local registry instead. The exception: the built-in priors `MinnesotaPrior` and `SVDefaultPrior` carry a `name` tag so a dumped prior records its type, and `VAR.prior` / `StochasticVolatility.prior` reject an untagged mapping rather than load a third-party prior's dump as a default built-in one. The Pydantic rationale and the class-level-access sharp edge are documented on `impulso._base`.
 
 **Scheme-prefixed diagnostic keys**: every key a scheme writes into its **identification diagnostics** names its scheme family in a prefix, so entries surfaced onto shared `attrs` can never collide with — or mislabel themselves as — another scheme's. The existing spellings are public behaviour and do not get tidied.
 

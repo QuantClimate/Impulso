@@ -22,7 +22,27 @@ if TYPE_CHECKING:
 class Prior(Protocol):
     """Contract for prior specifications."""
 
-    def build_priors(self, n_vars: int, n_lags: int) -> dict[str, np.ndarray]: ...
+    def build_priors(self, n_vars: int, n_lags: int, *, sigma: np.ndarray) -> dict[str, np.ndarray]:
+        """Build prior mean and standard deviation arrays for VAR coefficients.
+
+        Args:
+            n_vars: Number of endogenous variables.
+            n_lags: Number of lags.
+            sigma: Per-endogenous-variable scale, shape `(n_vars,)` — the AR(1)
+                residual standard deviation of each series
+                (`impulso._conjugate.ar1_residual_sd`), the same scale the
+                conjugate `NIWPrior` already keys its lag-coefficient prior off
+                of via `minnesota_dummies`. Required and keyword-only: a prior
+                that has no use for the data's scale (e.g. a flat prior) still
+                takes the argument, it just ignores it. `VAR.fit` computes this
+                once from the fitted data and passes it here; a future seam may
+                let callers supply their own scales instead (docs/adr/0015).
+
+        Returns:
+            Dictionary with keys `"B_mu"` and `"B_sigma"` as numpy arrays, each
+            of shape `(n_vars, n_vars * n_lags)`.
+        """
+        ...
 
 
 @runtime_checkable
@@ -175,6 +195,46 @@ class ErrorDistribution(Protocol):
 
         Returns:
             The registered PyMC random variable.
+        """
+        ...
+
+    def logp(
+        self,
+        mu: "pt.TensorVariable",
+        chol: "pt.TensorVariable",
+        value: "pt.TensorVariable | np.ndarray",
+    ) -> "pt.TensorVariable":
+        """Symbolic log-density of `value` under the law `build_likelihood` registers.
+
+        Returns exactly the density `build_likelihood` would register as an
+        observed likelihood — same PyMC distribution, same parameterisation
+        (Student-t keeps the ADR-0007 scale-matrix convention) — but as a
+        free-standing scalar tensor summed over the leading (time) axis,
+        rather than a registered observed random variable.
+
+        Must be called inside an active PyMC model context. Adapters that
+        register auxiliary variables in `build_likelihood` (`StudentT`
+        registers `nu_excess`/`nu` when `nu="infer"`) register the same
+        names with the same priors here, so a model built entirely from
+        `logp` carries an identical posterior to one built from
+        `build_likelihood`.
+
+        This is what lets a later stage add the VAR likelihood as a
+        `pm.Potential` when the endogenous block is a latent tensor rather
+        than observed data: `value` is then a symbolic PyTensor variable
+        instead of a NumPy array, and this method is called in place of
+        `build_likelihood`, not alongside it, so no variable is registered
+        twice.
+
+        Args:
+            mu: Conditional mean tensor of shape `(T, n_vars)`.
+            chol: Lower-triangular Cholesky factor of the scale matrix Ω,
+                shape `(n_vars, n_vars)` or `(T, n_vars, n_vars)`.
+            value: Endogenous matrix, observed or a symbolic latent, shape
+                `(T, n_vars)`.
+
+        Returns:
+            Scalar symbolic log-density, summed over time.
         """
         ...
 

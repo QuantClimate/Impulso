@@ -55,19 +55,6 @@ def _coefficient_indices(n_vars: int, cause_index: int, n_lags_tested: int) -> l
     return [lag * n_vars + cause_index for lag in range(n_lags_tested)]
 
 
-def _posterior_coefficients(fitted: FittedVAR) -> np.ndarray:
-    """Read `B` as `(chain, draw, var, coeff)`.
-
-    Hand-built posteriors may order their dimensions arbitrarily; realign
-    by name when the canonical labels are present, otherwise trust the
-    positional convention (the same contract as `dynamic_multiplier`).
-    """
-    B_da = fitted._posterior()["B"]
-    if set(B_da.dims) == {"chain", "draw", "var", "coeff"}:
-        B_da = B_da.transpose("chain", "draw", "var", "coeff")
-    return np.asarray(B_da.values, dtype=float)
-
-
 def _validate_pair(cause: str, effect: str, var_names: list[str]) -> tuple[int, int]:
     """Resolve the cause/effect names to positions, or explain why not.
 
@@ -136,7 +123,7 @@ def _build_result(
             f"rope must be positive, got {rope}; it is a magnitude in the reporting units of the coefficients."
         )
 
-    B = _posterior_coefficients(fitted)
+    B = np.asarray(fitted.coefficients, dtype=float)
     columns = _coefficient_indices(len(var_names), cause_index, n_lags_tested)
     coef_draws = B[..., effect_index, :][..., columns]  # (chain, draw, n_lags_tested)
 

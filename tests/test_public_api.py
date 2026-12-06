@@ -93,13 +93,18 @@ class TestPublicAPI:
 
         assert select_lag_order is not None
 
+    def test_build_lag_design_matrix_importable(self):
+        from impulso import build_lag_design_matrix
+
+        assert callable(build_lag_design_matrix)
+
     def test_enable_runtime_checks_importable(self):
         from impulso import enable_runtime_checks
 
         assert callable(enable_runtime_checks)
 
     def test_predictive_methods_are_public(self):
-        """The predictive checks are methods on the pipeline objects (#56)."""
+        """The predictive checks are methods on the pipeline objects."""
         import impulso
 
         assert callable(impulso.VAR.prior_predictive)
@@ -165,6 +170,19 @@ class TestVolatilityPublicAPI:
         assert "Constant" in impulso.__all__
         assert "VolatilityProcess" in impulso.__all__
 
+    def test_innovation_scale_prior_importable_from_impulso(self):
+        from impulso import InnovationScalePrior
+        from impulso.volatility import (
+            InnovationScalePrior as DirectInnovationScalePrior,
+        )
+
+        assert InnovationScalePrior is DirectInnovationScalePrior
+
+    def test_innovation_scale_prior_in_all(self):
+        import impulso
+
+        assert "InnovationScalePrior" in impulso.__all__
+
 
 class TestEvidencePublicAPI:
     def test_model_evidence_importable_from_impulso(self):
@@ -216,6 +234,21 @@ class TestErrorDistributionPublicAPI:
         import impulso
 
         assert {"Gaussian", "StudentT", "ErrorDistribution"} <= set(impulso.__all__)
+
+
+class TestAr1ResidualSdPublicAPI:
+    """`ar1_residual_sd` is importable from the public namespace."""
+
+    def test_ar1_residual_sd_importable_from_impulso(self):
+        from impulso import ar1_residual_sd
+        from impulso._conjugate import ar1_residual_sd as direct
+
+        assert ar1_residual_sd is direct
+
+    def test_ar1_residual_sd_in_all(self):
+        import impulso
+
+        assert "ar1_residual_sd" in impulso.__all__
 
 
 class TestIdentificationPublicAPI:

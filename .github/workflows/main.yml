@@ -9,8 +9,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -65,6 +63,16 @@ jobs:
           print('pymc', m.version('pymc'), '| arviz', m.version('arviz'), '| xarray', m.version('xarray'))
           "
 
+      - name: Import JAX and NumPyro
+        # The JAX tests of tests/test_build_in_model.py skip when `import jax`
+        # fails, so a missing or broken JAX would skip them without failing
+        # the job. This step fails the job instead.
+        run: |
+          uv run --no-sync python -c "
+          import jax, numpyro
+          print('jax', jax.__version__, '| numpyro', numpyro.__version__)
+          "
+
       - name: Reject the removed arviz.InferenceData shim at import time
         # ArviZ 1 keeps `arviz.InferenceData` alive only behind a
         # MigrationWarning-emitting shim, so an evaluated annotation would make
@@ -80,7 +88,8 @@ jobs:
           "
 
       - name: Run tests (fast; MCMC-marked tests run in slow-tests.yml)
-        run: uv run python -m pytest tests -m "not slow" --cov --cov-branch --cov-config=pyproject.toml --cov-report=xml
+        # -rsx names every skipped and expected-failure test, with its reason, in the job log.
+        run: uv run python -m pytest tests -m "not slow" -rsx --cov --cov-branch --cov-config=pyproject.toml --cov-report=xml
 
       - name: Check typing
         run: uv run ty check
@@ -122,13 +131,13 @@ jobs:
         # verified separately by the `quality` job's `uv lock --locked`.
         run: >
           uv sync --python ${{ matrix.python-version }} --resolution lowest-direct
-          --group dev --extra nutpie --extra diagnostics
+          --group dev --extra nutpie --extra diagnostics --extra numpyro
 
       - name: Report the resolved floors
         run: |
           uv run --no-sync python -c "
           import importlib.metadata as m
-          for p in ['numpy','pandas','pydantic','pymc','arviz','xarray','matplotlib','beartype','scipy','nutpie','statsmodels']:
+          for p in ['numpy','pandas','pydantic','pymc','arviz','xarray','matplotlib','beartype','scipy','nutpie','statsmodels','jax','numpyro']:
               print(f'{p:14}{m.version(p)}')
           "
 
@@ -145,39 +154,6 @@ jobs:
           "
 
       - name: Run tests against the floors
-        run: uv run --no-sync python -m pytest tests -m "not slow"
-
-  arviz-1-2-compat:
-    # The modern family is declared as `arviz>=1.1,<2`, so the lockfile alone
-    # does not prove that a specific later release still works. Downstream
-    # projects (notably pymc-marketing) track ArviZ 1.2+, so constrain this leg
-    # to it explicitly rather than inferring support from the broad range.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
-
-      - name: Set up the environment
-        uses: ./.github/actions/setup-python-env
-        with:
-          python-version: "3.12"
-
-      - name: Install with ArviZ constrained to >=1.2,<2
-        run: |
-          uv sync --python 3.12 --group dev --extra nutpie --extra diagnostics
-          uv pip install --python 3.12 "arviz>=1.2,<2"
-
-      - name: Assert the constrained version really is >=1.2,<2
-        run: |
-          uv run --no-sync python -c "
-          from importlib.metadata import version
-          v = tuple(int(p) for p in version('arviz').split('.')[:2])
-          assert (1, 2) <= v < (2, 0), f'expected arviz >=1.2,<2, got {version(\"arviz\")}'
-          print('arviz', version('arviz'))
-          "
-
-      - name: Run tests against ArviZ 1.2+
         run: uv run --no-sync python -m pytest tests -m "not slow"
 
   wheel-install:
@@ -212,6 +188,9 @@ jobs:
         run: |
           .venv-wheel/bin/python -c "
           import importlib.metadata as m
+          import importlib.util
+          for package in ['jax', 'numpyro']:
+              assert importlib.util.find_spec(package) is None, f'{package} must not be a required dependency'
           import impulso
           print('impulso', impulso.__name__, '| pymc', m.version('pymc'), '| arviz', m.version('arviz'))
           for name in ['VAR', 'VARData', 'FittedVAR', 'IdentifiedVAR', 'ForecastResult', 'Cholesky']:
@@ -232,12 +211,6 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Pinned to the legacy stack: the tutorials still call ArviZ 0 APIs
-          # (plot_ppc, plot_trace, hdi_prob=, .extend()). Their migration is
-          # tracked separately; the API reference is generated from source,
-          # which is already dual-stack.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs
@@ -255,9 +228,9 @@ jobs:
           path: |
             docs/_build/.jupyter_cache
             docs/_build/.jupyter_cache_ci
-          key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: jupyter-cache-arviz1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            jupyter-cache-
+            jupyter-cache-arviz1-
 
       - name: Build documentation
         run: |
@@ -267,7 +240,7 @@ jobs:
             # single slow/failed MCMC notebook. Cached notebooks render real
             # figures; anything that fails execution renders an error cell but
             # the site still deploys. The PR build below stays strict.
-            IMPULSO_DOCS_RESILIENT=1 uv run sphinx-build --keep-going -b html docs docs/_build/html
+            IMPULSO_DOCS_RESILIENT=1 uv run sphinx-build --keep-going -b html -d docs/_build/doctrees docs docs/_build/html
           else
             echo "PR build: fast smoke render (strict)."
             make docs-ci
@@ -275,9 +248,12 @@ jobs:
 
       - name: Upload docs artifact (production, full render only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
+          name: docs-html
           path: docs/_build/html
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload smoke-render artifact for PR review
         # Plain artifact, downloadable from the run page. NEVER a Pages
@@ -300,9 +276,6 @@ jobs:
 
       - name: Set up the environment
         uses: ./.github/actions/setup-python-env
-        with:
-          # Same legacy pin as build-docs, for the same reason.
-          python-version: "3.11"
 
       - name: Install docs dependencies
         run: uv sync --frozen --group docs
@@ -310,17 +283,88 @@ jobs:
       - name: Check external links (no notebook execution)
         run: uv run --group docs sphinx-build -b linkcheck -D nb_execution_mode=off docs docs/_build/linkcheck
 
+  preview-docs:
+    # Uploads the PR's smoke render as a new, undeployed version of the
+    # `impulso-docs` Worker. It is served only at a per-PR Version URL on
+    # workers.dev; production changes only in deploy-docs. Fork and Dependabot
+    # PRs get no Cloudflare secrets, so they are skipped.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    needs: build-docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+    # Shows a "View deployment" link on the PR.
+    environment:
+      name: docs-preview
+      url: ${{ steps.upload.outputs.url }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the smoke render
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-smoke-render
+          path: docs/_build/html
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Upload a preview version to Cloudflare
+        id: upload
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          npx --yes wrangler@4.145.0 versions upload --config docs/wrangler.jsonc \
+            --preview-alias "pr-${{ github.event.pull_request.number }}"
+          url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
+          if [ -z "$url" ]; then
+            echo "::error::No Version URL returned. Version URLs are enabled by the first push-to-main deploy with preview_urls: true in docs/wrangler.jsonc."
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Docs preview (smoke render): $url" >> "$GITHUB_STEP_SUMMARY"
+
   deploy-docs:
+    # Cloudflare serves the docs as the static assets of the `impulso-docs`
+    # Worker (docs/wrangler.jsonc). The token lives only in this job.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [quality, tests-and-type-check, build-docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     concurrency:
-      group: pages
+      group: cloudflare-docs
       cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy documentation
-        id: deployment
-        uses: actions/deploy-pages@v5
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Download the docs build
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-html
+          path: docs/_build/html
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.145.0 deploy --config docs/wrangler.jsonc

@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from impulso._posterior import (
-    EXOG_COEFFICIENTS,
     coefficient_draws,
     exog_coefficient_draws,
     has_exog_block,
@@ -91,6 +90,8 @@ def structural_shock_context(identified: IdentifiedVAR) -> tuple[np.ndarray, np.
 
     resid = reduced_form_residuals(identified._posterior(), identified.data, identified.n_lags)
     per_t = identified.volatility.is_time_varying
+    if per_t:
+        identified._require_fixed_rotation_per_t("counterfactual")
     P = identified.shock_matrix(at="all" if per_t else None).values
     _require_finite_shock_matrix(P)
     if per_t:
@@ -230,14 +231,21 @@ def resolve_output_window(
 ) -> tuple[int, int]:
     """Slice bounds for restricting a *returned* in-sample window.
 
-    Deliberately lenient where the edit-window resolver
-    (`_resolve_window`) raises: output slicing is presentation, not a
-    model statement, so an empty window yields an empty result and
-    out-of-range bounds clamp silently. Shared by
+    Out-of-range bounds clamp silently (output slicing is presentation,
+    not a model statement), but a window that selects no periods raises
+    rather than returning an empty result. Shared by
     `historical_decomposition` and `counterfactual`.
+
+    Raises:
+        ValueError: If the window resolves to zero periods.
     """
     t0 = int(index.searchsorted(start)) if start is not None else 0
     t1 = int(index.searchsorted(end, side="right")) if end is not None else len(index)
+    if t1 <= t0:
+        raise ValueError(
+            f"start={start}, end={end} select an empty output window "
+            f"against the sample {index[0]}..{index[-1]} (after lag trimming)."
+        )
     return t0, t1
 
 
@@ -318,7 +326,7 @@ def resolve_exog_future(
 
     Raises:
         ValueError: On a never-consumed exogenous block, a missing or
-            unexpected `exog_future`, or a shape mismatch.
+            unexpected `exog_future`, a shape mismatch, or non-finite values.
     """
     has_exog = data.exog is not None
     consumed = has_exog_block(posterior)
@@ -335,9 +343,11 @@ def resolve_exog_future(
     if not consumed:
         raise ValueError("exog_future provided but the posterior carries no B_exog.")
     exog_arr = np.asarray(exog_future, dtype=float)
-    n_exog = posterior[EXOG_COEFFICIENTS].shape[-1]
+    n_exog = exog_coefficient_draws(posterior).shape[-1]
     if exog_arr.shape != (steps, n_exog):
         raise ValueError(f"exog_future must have shape ({steps}, {n_exog}), got {exog_arr.shape}.")
+    if not np.isfinite(exog_arr).all():
+        raise ValueError("exog_future must be finite; it contains NaN or infinite values.")
     return exog_arr
 
 
@@ -628,7 +638,12 @@ def _resolve_adjusting(adjusting: list[str] | None, shock_names: list[str]) -> l
     return sorted(set(indices))
 
 
-def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.random.Generator) -> np.ndarray:
+def _forecast_shock_matrices(
+    identified: IdentifiedVAR,
+    steps: int,
+    rng: np.random.Generator,
+    prescriptions: list[tuple[int, int, float]],
+) -> np.ndarray:
     """Scheme-identified structural matrices for the forecast horizon.
 
     Constant volatility broadcasts the memoised `shock_matrix(at=None)` —
@@ -638,6 +653,11 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
     (the `_samples_rotations` capability flag, e.g. `SignRestriction`)
     cannot yet pin one rotation per draw across steps and error there.
 
+    Under a unit-effect `scale` (`P P' != Sigma`) every column is rescaled
+    to one standard deviation (`P P' = Sigma`) so the random shocks carry
+    the reduced-form covariance; prescribed `(shock, step)` entries keep
+    the scheme's scaled column, since their values are fixed, not drawn.
+
     Raises:
         ValueError: On a rotation-sampling scheme under time-varying
             volatility, or if any posterior draw's matrix carries a `NaN`.
@@ -646,6 +666,7 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
     if not identified.volatility.is_time_varying:
         P = identified.shock_matrix(at=None).values  # (C, D, n, n)
         P_path = np.broadcast_to(P[:, :, np.newaxis, :, :], (*P.shape[:2], steps, *P.shape[2:])).copy()
+        L_path = None
     else:
         if getattr(identified.scheme, "_samples_rotations", False):
             raise ValueError(
@@ -666,6 +687,16 @@ def _forecast_shock_matrices(identified: IdentifiedVAR, steps: int, rng: np.rand
                 n_lags=identified.n_lags,
             )
     _require_finite_shock_matrix(P_path)
+    if getattr(identified.scheme, "scale", None) is not None:
+        if L_path is None:
+            L = identified.volatility.cholesky_at(posterior, t=None)
+            L_path = np.broadcast_to(L[:, :, np.newaxis, :, :], P_path.shape)
+        # ||L^{-1} p_j|| is each column's size in standard deviations (1 when P P' = Sigma).
+        col_sd = np.linalg.norm(np.linalg.solve(L_path, P_path), axis=-2)
+        P_sd = P_path / col_sd[..., np.newaxis, :]
+        for j, h, _ in prescriptions:
+            P_sd[:, :, h, :, j] = P_path[:, :, h, :, j]
+        P_path = P_sd
     return P_path
 
 
@@ -721,9 +752,9 @@ def structural_scenario_engine(
     adjusting=all / no-prescriptions case matches a conditional forecast
     draw-for-draw under a shared seed.
 
-    Plausibility per draw: `q = ctilde'(C_A C_A')^{-1} ctilde + |v_S|^2`
-    — the prescribed shocks' own magnitude registers even though they are
-    substituted. The ADPRR calibration is finite only under
+    Plausibility per draw: `q = c_D'(C_A C_A' + C_F C_F')^{-1} c_D + |v_S|^2`
+    with `c_D = cbar - C_D v_S` — the prescribed shocks' own magnitude
+    registers even though they are substituted. The ADPRR calibration is finite only under
     `path_uncertainty="unconditional"` with no prescriptions.
 
     Returns:
@@ -755,7 +786,7 @@ def structural_scenario_engine(
 
     b_path = deterministic_forecast_path(posterior, identified.data, identified.n_lags, steps, exog_future)
     rng = seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
-    P_path = _forecast_shock_matrices(identified, steps, rng)
+    P_path = _forecast_shock_matrices(identified, steps, rng, prescriptions)
 
     return _stacked_shock_solve(
         b_path=b_path,
@@ -888,16 +919,23 @@ def _absorb_conditions(
     Reduces the full constraint rows to the adjusting columns, folds the
     prescribed and free contributions into the rhs, checks per-draw
     numerical rank, and fills the adjusting entries per the conditioning
-    mode. Returns the per-draw condition part of the plausibility
-    statistic, `ctilde'(C_A C_A')^{-1} ctilde`.
+    mode. Under `path_uncertainty="unconditional"` the adjusting mean
+    absorbs only `c_D` (the free block's expected contribution is zero),
+    not the realised free draws, so the pinned coordinates keep the full
+    `C_A C_A' + C_F C_F'` spread. Returns the per-draw condition part of the plausibility
+    statistic, `c_D'(C_A C_A' + C_F C_F')^{-1} c_D` with
+    `c_D = cbar - C_D v_S`: the pins' Mahalanobis distance from their
+    unconditional law given the prescriptions, independent of the free draws.
     """
     r = cbar.shape[-1]
     C_A = C_rows[:, :, :, A_flat]
-    ctilde = cbar.copy()
+    c_D = cbar.copy()
     if D_flat:
-        ctilde -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+        c_D -= np.einsum("cdrk,k->cdr", C_rows[:, :, :, D_flat], v_S)
+    ctilde = c_D.copy()
+    C_F = C_rows[:, :, :, F_flat]
     if F_flat:
-        ctilde -= np.einsum("cdrk,cdk->cdr", C_rows[:, :, :, F_flat], eps_flat[:, :, F_flat])
+        ctilde -= np.einsum("cdrk,cdk->cdr", C_F, eps_flat[:, :, F_flat])
 
     ranks = np.linalg.matrix_rank(C_A)
     if ranks.min() < r:
@@ -919,7 +957,10 @@ def _absorb_conditions(
             UserWarning,
             stacklevel=5,
         )
-    alpha = np.linalg.solve(G_A, ctilde[..., np.newaxis])[..., 0]
+    # Built from c_D, not ctilde: subtracting the realised free draws here
+    # would cancel them at the pins and shrink the unconditional band (#243).
+    # In mean mode the free block is zero, so c_D == ctilde.
+    alpha = np.linalg.solve(G_A, c_D[..., np.newaxis])[..., 0]
     E_A_mean = np.einsum("cdrk,cdr->cdk", C_A, alpha)
 
     if xi_flat is not None and path_uncertainty == "none":
@@ -931,7 +972,8 @@ def _absorb_conditions(
         eps_flat[:, :, A_flat] = E_A_mean + xi_flat[:, :, A_flat]
     else:
         eps_flat[:, :, A_flat] = E_A_mean
-    return np.einsum("cdr,cdr->cd", ctilde, alpha)
+    G = G_A + np.einsum("cdrk,cdsk->cdrs", C_F, C_F)
+    return np.einsum("cdr,cdr->cd", c_D, np.linalg.solve(G, c_D[..., np.newaxis])[..., 0])
 
 
 def _calibrate_scenario_q(

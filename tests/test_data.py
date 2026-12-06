@@ -54,8 +54,11 @@ class TestVARDataConstruction:
 
 class TestVARDataValidation:
     @pytest.mark.parametrize("bad_val", [np.nan, np.inf, -np.inf])
-    def test_rejects_nonfinite(self, sample_index, endog_names, bad_val):
-        bad = np.full((100, 3), 1.0)
+    def test_rejects_nonfinite(self, sample_index, endog_names, bad_val, rng):
+        # Varying, not `np.full`: a constant column would now be caught by the
+        # endog-variation check before this test's NaN/Inf column
+        # ever gets a chance to fire the message under test.
+        bad = rng.standard_normal((100, 3))
         bad[0, 2] = bad_val
         with pytest.raises(ValueError, match="NaN or Inf"):
             VARData(endog=bad, endog_names=endog_names, index=sample_index)
@@ -78,6 +81,15 @@ class TestVARDataValidation:
         with pytest.raises(ValueError, match="index length"):
             VARData(endog=sample_endog, endog_names=endog_names, index=short_index)
 
+    def test_rejects_descending_index(self, sample_endog, sample_index, endog_names):
+        with pytest.raises(ValueError, match="sort_index"):
+            VARData(endog=sample_endog, endog_names=endog_names, index=sample_index[::-1])
+
+    def test_rejects_duplicate_dates(self, sample_endog, endog_names):
+        dup = pd.DatetimeIndex(list(pd.date_range("2000-01-01", periods=50, freq="QS")) * 2).sort_values()
+        with pytest.raises(ValueError, match="duplicate"):
+            VARData(endog=sample_endog, endog_names=endog_names, index=dup)
+
     def test_rejects_exog_names_without_exog(self, sample_endog, sample_index, endog_names):
         with pytest.raises(ValueError, match="exog_names provided without exog"):
             VARData(
@@ -99,7 +111,7 @@ class TestVARDataValidation:
 
 
 class TestVARDataExogVariation:
-    """Exactly-constant exog columns are collinear with the intercept (#192)."""
+    """Exactly-constant exog columns are collinear with the intercept."""
 
     @pytest.mark.parametrize("fill", [1.0, 0.0, -3.5])
     def test_rejects_constant_exog_column(self, sample_endog, sample_index, endog_names, fill):
@@ -169,6 +181,52 @@ class TestVARDataExogVariation:
         df["const"] = 1.0
         with pytest.raises(ValueError, match=r"constant columns: 'const'"):
             VARData.from_df(df, endog=["gdp", "inflation", "rate"], exog=["const"])
+
+
+class TestVARDataEndogVariation:
+    """Exactly-constant endog columns are structurally degenerate for any VAR
+    estimator, and collapse `MinnesotaPrior`'s cross-lag scaling once it keys off
+    each column's AR(1) residual sd, sigma_i/sigma_j (docs/adr/0015).
+    """
+
+    @pytest.mark.parametrize("fill", [1.0, 0.0, -3.5])
+    def test_rejects_constant_endog_column(self, sample_index, fill):
+        endog = np.column_stack([np.full(100, fill), np.arange(100, dtype=float)])
+        with pytest.raises(ValueError, match=r"constant columns: 'level'"):
+            VARData(endog=endog, endog_names=["level", "trend"], index=sample_index)
+
+    def test_error_names_every_constant_column_and_points_at_the_fix(self, sample_index, rng):
+        endog = np.column_stack([np.ones(100), rng.standard_normal(100), np.zeros(100)])
+        with pytest.raises(ValueError, match=r"constant columns: 'ones', 'zeros'") as exc:
+            VARData(endog=endog, endog_names=["ones", "varying", "zeros"], index=sample_index)
+        assert "no residual variance" in str(exc.value)
+
+    def test_accepts_column_that_varies_only_once(self, sample_index, rng):
+        """A step shift varies within the sample, so it is identified."""
+        step = np.zeros(100)
+        step[75:] = 1.0
+        endog = np.column_stack([step, rng.standard_normal(100)])
+        data = VARData(endog=endog, endog_names=["step", "y"], index=sample_index)
+        assert data.endog.shape == (100, 2)
+
+    def test_accepts_near_constant_column(self, sample_index, rng):
+        """Only exactly-constant columns are rejected; tiny variation is legal."""
+        col = 1.0 + 1e-13 * rng.standard_normal(100)
+        endog = np.column_stack([col, rng.standard_normal(100)])
+        data = VARData(endog=endog, endog_names=["almost_flat", "y"], index=sample_index)
+        assert data.endog.shape == (100, 2)
+
+    def test_nonfinite_endog_still_reports_nan_not_constant(self, sample_index, rng):
+        bad = np.column_stack([np.full(100, np.nan), rng.standard_normal(100)])
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            VARData(endog=bad, endog_names=["broken", "y"], index=sample_index)
+
+    def test_from_df_rejects_constant_endog_column(self, rng):
+        index = pd.date_range("2000-01-01", periods=100, freq="QS")
+        df = pd.DataFrame(rng.standard_normal((100, 3)), columns=["gdp", "inflation", "rate"], index=index)
+        df["gdp"] = 5.0
+        with pytest.raises(ValueError, match=r"constant columns: 'gdp'"):
+            VARData.from_df(df, endog=["gdp", "inflation", "rate"])
 
 
 class TestVARDataNameUniqueness:

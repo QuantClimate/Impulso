@@ -7,6 +7,7 @@ everything. No Quarto, no pandoc, no markdown post-processing.
 from __future__ import annotations
 
 import os
+import re
 
 # -- Project information -----------------------------------------------------
 project = "impulso"
@@ -114,19 +115,37 @@ math_eqref_format = "Eq. {number}"
 codeautolink_autodoc_inject = True
 
 # -- Intersphinx -------------------------------------------------------------
+# Each mapping lists two inventory locations: the upstream one (`None` means
+# "<target_uri>objects.inv"), then a vendored copy under `_inventories/`.
+# intersphinx tries them in order and stops at the first that loads.
+#
+# The fallback exists because the PR build runs under `-W`, where an unreachable
+# inventory is a hard failure: a docs.python.org outage (503 on every URL) once
+# failed build-docs on every open PR. The warning carries no type, so
+# `suppress_warnings` cannot target it. If some locations fail but one loads,
+# intersphinx logs only info, so the vendored copy keeps the build green.
+# GPJax does the same (its docs/conf.py has the details).
+#
+# Cost: the vendored copies go stale, so an object added upstream does not
+# resolve on a build where the fetch failed. Refresh them by re-downloading each
+# `<target_uri>objects.inv` into docs/_inventories/.
+_INV = os.path.join(os.path.dirname(__file__), "_inventories")
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "numpy": ("https://numpy.org/doc/stable/", None),
-    "pandas": ("https://pandas.pydata.org/docs/", None),
-    "arviz": ("https://python.arviz.org/en/stable/", None),
-    "pymc": ("https://www.pymc.io/projects/docs/en/stable/", None),
-    "matplotlib": ("https://matplotlib.org/stable/", None),
+    "python": ("https://docs.python.org/3", (None, f"{_INV}/python.inv")),
+    "numpy": ("https://numpy.org/doc/stable/", (None, f"{_INV}/numpy.inv")),
+    "pandas": ("https://pandas.pydata.org/docs/", (None, f"{_INV}/pandas.inv")),
+    "arviz": ("https://python.arviz.org/en/stable/", (None, f"{_INV}/arviz.inv")),
+    "pymc": ("https://www.pymc.io/projects/docs/en/stable/", (None, f"{_INV}/pymc.inv")),
+    "matplotlib": ("https://matplotlib.org/stable/", (None, f"{_INV}/matplotlib.inv")),
 }
 
 # -- HTML output -------------------------------------------------------------
 html_theme = "shibuya"
 html_title = "impulso"
-html_baseurl = "https://thomaspinder.github.io/Impulso/"  # for sitemap + canonical
+# Sitemap, canonical link and og:url (via ogp_site_url) all derive from this, so
+# it must match the custom domain set in the repo's Pages settings. The og:image
+# in tutorials/proxy-svar.py is written out in full and must match it too.
+html_baseurl = "https://impulso.quantclimate.com/"
 sitemap_url_scheme = "{link}"
 
 # -- Open Graph link previews (sphinxext-opengraph) ---------------------------
@@ -137,7 +156,7 @@ sitemap_url_scheme = "{link}"
 # through `{eval-rst}` (the escape hatch myst-parser itself recommends):
 #     ```{eval-rst}
 #     .. meta::
-#        :property=og:image: https://thomaspinder.github.io/Impulso/_static/<name>.png
+#        :property=og:image: https://impulso.quantclimate.com/_static/<name>.png
 #     ```
 # The image itself is written by the notebook into `stylesheets/` (the
 # html_static_path dir) and committed, so the URL stays valid even when a
@@ -149,17 +168,29 @@ ogp_enable_meta_description = True
 ogp_social_cards = {"enable": False}
 html_static_path = ["stylesheets"]
 html_css_files = ["extra.css"]
+# The theme links the SVG favicon from every page. The ICO and the iOS
+# home-screen icon go to the site root, where browsers look for them by
+# default. Both are rendered from the SVG; after editing it, regenerate them:
+#     cd docs/_brand
+#     for s in 16 32 48; do rsvg-convert -w $s -h $s favicon.svg -o /tmp/f$s.png; done
+#     magick /tmp/f16.png /tmp/f32.png /tmp/f48.png favicon.ico
+#     sed 's/ rx="7"//g' favicon.svg | rsvg-convert -w 180 -h 180 -o apple-touch-icon.png
+# (The apple-touch-icon is square-cornered because iOS applies its own mask.)
+html_favicon = "_brand/favicon.svg"
+# Cloudflare serves the site; _redirects maps directory URLs to index.html and
+# _headers adds the CORS header that GitHub Pages used to send.
+html_extra_path = ["_redirects", "_headers", "_brand/favicon.ico", "_brand/apple-touch-icon.png"]
 html_theme_options = {
-    "accent_color": "crimson",  # radix name closest to the brand #870d14
+    "accent_color": "crimson",  # names the token family; stylesheets/extra.css re-tones the crimson scale to ledger oxblood
     "color_mode": "auto",  # follow the reader's light/dark preference
-    "github_url": "https://github.com/thomaspinder/impulso",
+    "github_url": "https://github.com/QuantClimate/Impulso",
     "nav_links": [
         {"title": "PyPI", "url": "https://pypi.org/project/impulso"},
     ],
 }
 html_context = {
-    "github_user": "thomaspinder",
-    "github_repo": "impulso",
+    "github_user": "QuantClimate",
+    "github_repo": "Impulso",
     "github_version": "main",
     "doc_path": "docs",
 }
@@ -184,8 +215,40 @@ if _smoke_render:
     )
 
 
+# -- Lazy-loaded figure images ------------------------------------------------
+# Tutorial figures are 0.5-1.4MB PNGs, so let the browser defer them until
+# they scroll into view. Only `<img>` tags whose src points into `_images/`
+# (Sphinx's directory for content figures) are touched — theme/branding
+# images in the page chrome are left alone. Skipping tags that already carry
+# a `loading` attribute keeps the rewrite idempotent.
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>")
+
+
+def _lazy_load_figures(app, pagename, templatename, context, doctree):
+    """Add `loading="lazy"` to content-figure img tags in a page's body.
+
+    Args:
+        app: The Sphinx application.
+        pagename: Name of the page being rendered.
+        templatename: Name of the template rendering the page.
+        context: Jinja context; `context["body"]` holds the page HTML.
+        doctree: Doctree of the page, or None for pages without a source.
+    """
+    body = context.get("body")
+    if not body:
+        return
+
+    def _annotate(match):
+        tag = match.group(0)
+        if "_images/" not in tag or "loading=" in tag:
+            return tag
+        return tag.replace("<img", '<img loading="lazy"', 1)
+
+    context["body"] = _IMG_TAG_RE.sub(_annotate, body)
+
+
 def setup(app):
-    """Register the render-mode marker hook."""
+    """Register the render-mode marker and lazy-image hooks."""
 
     def _write_render_mode(app, exception):
         if exception is None and app.builder.name == "html":
@@ -194,3 +257,6 @@ def setup(app):
                 fh.write(mode + "\n")
 
     app.connect("build-finished", _write_render_mode)
+    # html-page-context only fires for HTML builders, so this is inert for
+    # linkcheck and any other non-HTML build.
+    app.connect("html-page-context", _lazy_load_figures)

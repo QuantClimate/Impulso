@@ -76,7 +76,7 @@ plotting.use_ledger_style()
 # variables and this sample; here they are simply a realistic test bed, with all the
 # awkwardness real macro data brings.
 
-# %% mystnb={"figure": {"caption": "The three series. Output and prices trend strongly upward; the funds rate is bounded but highly persistent.", "name": "checking-raw-data"}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "The three series. Output and prices trend strongly upward; the funds rate is bounded but highly persistent.", "name": "checking-raw-data"}, "image": {"alt": "Three stacked series, 1965-2007: log industrial production and log CPI trend strongly upward while the federal funds rate is bounded but highly persistent."}} tags=["remove-input"]
 df = pd.read_csv("data/monetary_policy.csv", index_col="date", parse_dates=True)
 df = df.loc[:"2007-12"]
 
@@ -178,7 +178,7 @@ print(
 johansen.summary()
 
 # %% [markdown]
-# The criteria disagree in their usual pattern — AIC generous at 11, BIC parsimonious at 2 —
+# The criteria disagree in their usual pattern — AIC generous at 12, BIC parsimonious at 2 —
 # and we take Hannan-Quinn's compromise of 3 lags. Both Johansen statistics then agree on a
 # cointegration rank of **2**: two long-run relationships tie the three series together,
 # leaving a single common stochastic trend.
@@ -203,9 +203,16 @@ spec = VAR(lags=3, prior="minnesota")
 # {cite:t}`gabry2019`). `VAR.prior_predictive` draws from exactly the graph `fit` will
 # sample, so there is no risk of checking a different prior than the one we use:
 
-# %%
+# %% mystnb={"image": {"alt": "Prior predictive check for the funds rate: 50 prior draws form a wide band that comfortably contains the observed density."}}
 prior = spec.prior_predictive(data, draws=500, random_seed=0)
-axes = az.plot_ppc(prior, group="prior", num_pp_samples=50, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(
+    prior,
+    group="prior_predictive",
+    num_samples=50,
+    coords={"var": ["rate"]},
+    visuals={"observed_dist": {}},  # ArviZ omits the observed overlay on prior checks by default
+)
+_ = plt.xlim(-250, 250)  # a few HalfCauchy-scale draws reach the tens of thousands
 
 # %% [markdown]
 # The pooled density for the funds rate shows the prior band comfortably containing the
@@ -302,7 +309,7 @@ print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 # violations:
 
 # %%
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
 flagged.sort_values("r_hat", ascending=False).head(8)
@@ -315,8 +322,8 @@ flagged.sort_values("r_hat", ascending=False).head(8)
 # about the coefficient's location and wander slowly within it, instead of overlapping as
 # indistinguishable noise:
 
-# %%
-az.plot_trace(
+# %% mystnb={"image": {"alt": "Trace plots for two prices-equation coefficients: chains disagree on location and wander slowly, the visual signature of poor mixing."}}
+az.plot_trace_dist(
     fitted.idata,
     var_names=["B"],
     coords={"var": ["prices"], "coeff": ["L1.prices", "L2.prices"]},
@@ -330,7 +337,7 @@ az.plot_trace(
 # information, BFMI, below about 0.3) the sampler cannot move between energy levels fast
 # enough to explore the tails ({cite:t}`betancourt2017`):
 
-# %%
+# %% mystnb={"image": {"alt": "Energy diagnostic plot: marginal and transition energy distributions overlap closely, so this check passes."}}
 az.plot_energy(fitted.idata)
 
 # %% [markdown]
@@ -374,7 +381,7 @@ else:
 
 fitted = spec.fit(data, sampler=sampler)
 
-summ = az.summary(fitted.idata, kind="diagnostics")
+summ = az.summary(fitted.idata, kind="diagnostics", round_to="none")
 flagged = summ[(summ["r_hat"] > 1.01) | (summ["ess_bulk"] < 400)]
 print(f"divergences: {int(fitted.idata.sample_stats.diverging.sum())}")
 print(f"{len(flagged)} of {len(summ)} parameters flagged")
@@ -386,10 +393,10 @@ print(
 # In the full render every flag clears: no divergences, $\widehat{R} = 1.00$ throughout, and
 # a minimum bulk ESS in the thousands. A rank plot — {cite:t}`vehtari2021`'s preferred
 # convergence visual — confirms it on the previously worst coefficient. When chains mix, each
-# chain's draws are spread uniformly across the pooled ranking, so all histograms should look
-# flat:
+# chain's draws are spread uniformly across the pooled ranking, so each chain's Δ-ECDF line
+# (its rank ECDF minus the uniform CDF) should stay near zero, inside the shaded band:
 
-# %%
+# %% mystnb={"image": {"alt": "Rank Δ-ECDF plots for the previously worst coefficients: every chain's line stays near zero inside the shaded confidence band, confirming the low-rank mass matrix fixed the mixing."}}
 az.plot_rank(
     fitted.idata,
     var_names=["B"],
@@ -411,11 +418,11 @@ az.plot_rank(
 # check replicates the estimation sample from the posterior and compares the replicates with
 # what actually happened ({cite:t}`gelmanMengStern1996`). Each replicate is one-step-ahead
 # conditioned on the observed lags — the standard predictive object for a conditional model,
-# and the one `az.plot_ppc` expects:
+# and the one `az.plot_ppc_dist` expects:
 
-# %%
+# %% mystnb={"image": {"alt": "Posterior predictive check for the funds rate: replicate densities track the observed density closely."}}
 ppc = fitted.posterior_predictive(seed=0)
-axes = az.plot_ppc(ppc, num_pp_samples=100, coords={"var": ["rate"]})
+pc = az.plot_ppc_dist(ppc, num_samples=100, coords={"var": ["rate"]})
 
 # %% [markdown]
 # The replicate densities track the observed density closely — compare with the prior
@@ -434,7 +441,7 @@ print(f"95% band covers {pooled:.1%} of observations")
 for name, cov in zip(data.endog_names, per_var, strict=True):
     print(f"  {name}: {cov:.1%}")
 
-# %% mystnb={"figure": {"caption": "Observed series against the 95% posterior predictive band. The band is one-step-ahead, so it hugs the data; the check is whether the right fraction of points escape it.", "name": "checking-ppc-bands"}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Observed series against the 95% posterior predictive band. The band is one-step-ahead, so it hugs the data; the check is whether the right fraction of points escape it.", "name": "checking-ppc-bands"}, "image": {"alt": "Observed series against the one-step-ahead 95% posterior predictive band, which hugs the data; roughly the right fraction of points escape it."}} tags=["remove-input"]
 time = df.index[3:]
 fig, axes = plt.subplots(3, 1, figsize=(8, 6), sharex=True)
 for i, (ax, name) in enumerate(zip(axes, data.endog_names, strict=True)):
@@ -468,9 +475,9 @@ _ = plotting.serif_title("Posterior predictive check, one-step-ahead", axes[0])
 # | When | Question | Tool |
 # | --- | --- | --- |
 # | Before specifying | Levels or differences? Shared trends? | `adf_test`, `kpss_test`, `integration_order`, `johansen_test` |
-# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc(group="prior")` |
-# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace`, `az.plot_rank`, `az.plot_energy` |
-# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc`, quantile coverage |
+# | Before sampling | Can the prior produce plausible data? | `VAR.prior_predictive` + `az.plot_ppc_dist(group="prior_predictive")` |
+# | After sampling | Did the sampler explore the posterior? | divergences, `az.summary(kind="diagnostics")`, `az.plot_trace_dist`, `az.plot_rank`, `az.plot_energy` |
+# | After sampling | Does the model reproduce the sample? | `FittedVAR.posterior_predictive` + `az.plot_ppc_dist`, quantile coverage |
 #
 # None of these checks proves the model right; each can prove it wrong cheaply. Run all four
 # before you forecast, identify shocks, or hand results to anyone.
@@ -481,7 +488,3 @@ _ = plotting.serif_title("Posterior predictive check, one-step-ahead", axes[0])
 # - **Identify structural shocks** — the [Structural Analysis tutorial](structural-analysis.py)
 # - **Time-varying volatility**, for the constant-covariance caveat above — the
 #   [Stochastic Volatility tutorial](stochastic-volatility.py)
-#
-# <section class="consulting-cta">
-#     <p>We currently have some <strong>availability for consulting</strong> on how Bayesian modelling, vector autoregressions, and impulso can be integrated into your team's macroeconomic and financial forecasting work. If this sounds relevant, <a href="https://calendly.com/hello-1761-izqw/15-minute-meeting-clone-1">book an introductory call</a>. These calls are for consulting inquiries only. For technical usage questions and free community support, please use GitHub Discussions and the documentation.</p>
-# </section>

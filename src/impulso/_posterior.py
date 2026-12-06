@@ -16,9 +16,11 @@ Variable layouts (all leading with the `(chain, draw)` sample dims):
 * ``B_exog`` — `(chain, draw, n, n_exog)`: contemporaneous exogenous
   coefficients; present only when the estimator consumed an exogenous block.
 
-Not owned here: the volatility seam's ``L`` (owned by `volatility.py` /
-`conjugate_volatility.py`) and the error-distribution seam's ``nu``
-(owned by `observation.py`).
+Not owned here: the layouts of the volatility seam's ``L`` (owned by
+`volatility.py` / `conjugate_volatility.py`) and the error-distribution
+seam's ``nu`` (owned by `observation.py`). Their names are spelled here,
+with the latent paths' ``latent``, so code that reads them by name shares
+one spelling.
 """
 
 from __future__ import annotations
@@ -39,6 +41,15 @@ INTERCEPT = "intercept"
 
 EXOG_COEFFICIENTS = "B_exog"
 """Exogenous-coefficient draws, `(chain, draw, n, n_exog)`; present only when consumed."""
+
+CHOLESKY_FACTOR = "L"
+"""Name of the constant-volatility Cholesky factor of the innovation scale matrix; its layout is `volatility.py`'s."""
+
+DEGREES_OF_FREEDOM = "nu"
+"""Name of the Student-t errors' degrees of freedom; its layout is `observation.py`'s."""
+
+LATENT_PATHS = "latent"
+"""Name of the generated latent-series paths, `(chain, draw, T, n_latent)`; present only with latent series."""
 
 
 def posterior_dataset(idata: InferenceDataLike) -> xr.Dataset:
@@ -66,21 +77,31 @@ def posterior_dataset(idata: InferenceDataLike) -> xr.Dataset:
     return get_group_dataset(idata, "posterior")
 
 
+def _canonical_values(da: xr.DataArray, *dims: str) -> np.ndarray:
+    """`da.values` with the named `dims` moved into canonical order.
+
+    A hand-built posterior may store its dims in any order; every reader
+    indexes positionally, so realign by name here. Dims `da` lacks are
+    ignored and trusted positionally.
+    """
+    return da.transpose(*dims, ..., missing_dims="ignore").values
+
+
 def coefficient_draws(posterior: xr.Dataset) -> np.ndarray:
     """`B` draws, `(chain, draw, n, n*p)` with lag-major coefficient columns."""
-    return posterior[COEFFICIENTS].values
+    return _canonical_values(posterior[COEFFICIENTS], "chain", "draw", "var", "coeff")
 
 
 def intercept_draws(posterior: xr.Dataset) -> np.ndarray:
     """`intercept` draws, `(chain, draw, n)`."""
-    return posterior[INTERCEPT].values
+    return _canonical_values(posterior[INTERCEPT], "chain", "draw", "var")
 
 
 def exog_coefficient_draws(posterior: xr.Dataset) -> np.ndarray | None:
     """`B_exog` draws, `(chain, draw, n, n_exog)`, or `None` when absent."""
     if EXOG_COEFFICIENTS not in posterior:
         return None
-    return posterior[EXOG_COEFFICIENTS].values
+    return _canonical_values(posterior[EXOG_COEFFICIENTS], "chain", "draw", "var", "exog")
 
 
 def has_exog_block(posterior: xr.Dataset) -> bool:

@@ -13,6 +13,8 @@
 
 **Cost accepted — drift.** Two implementations of the same likelihood can diverge: a change to the observation equation (Student-t errors, a mean shift, a new exogenous block) must land in both `spec.py`'s graph and `_residuals.fitted_values`. The fence is `tests/test_predictive.py::TestPredictiveAgainstPyMC::test_matches_sample_posterior_predictive`, a slow test that fits a real VAR and compares the NumPy replicates against `pm.sample_posterior_predictive` on moments. Its fixture uses strongly cross-correlated shocks on purpose: with a near-diagonal Σ, `L` and `L.T` imply nearly the same covariance and a Cholesky-orientation bug would slip through.
 
+Moments alone are shape-blind: a Student-t law rescaled to matched variance agrees with the Gaussian on mean and covariance and differs only in the tails. So the fence also standardises the innovations by each draw's own `L`, pools them, and compares **excess kurtosis** (tolerance 6 Monte Carlo standard errors, `sqrt(48 / N)`, plus a small slack) and a **two-sample Kolmogorov–Smirnov** p-value (issue #232). The fence fits a Gaussian VAR, so it guards the Gaussian path; the Student-t replicate law is pinned on tail mass by the fast `test_student_t_replicates_have_heavy_tailed_innovations`.
+
 **Considered and rejected**: routing through `pymc_model` when it is present and falling back to NumPy when it is not. Two code paths returning subtly different objects for the same public method is worse than one path plus a fence — and it would make `simulate_innovations=False` mean different things depending on the estimator.
 
 **Side benefit**: nutpie needs no caveat. The replicates never touch the sampler's backend, so a nutpie-sampled `idata` and a PyMC-sampled one behave identically here.

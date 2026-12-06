@@ -155,6 +155,44 @@ class TestPlausibility:
 
         assert mean_q(3.0) > mean_q(1.0)
 
+    def test_q_with_free_shocks_ignores_free_draws(self):
+        """With free shocks, q is the pin's distance under the full law `C_A C_A' + C_F C_F'`.
+
+        It must not depend on the random free-shock draws (seed or mode).
+        """
+        import pandas as pd
+        import xarray as xr
+
+        from impulso.data import VARData
+
+        c, d, n = 1, 50, 2
+        B = np.array([[0.5, 0.8], [0.0, 0.5]])
+        posterior = xr.Dataset({
+            "B": (("chain", "draw", "var", "coeff"), np.broadcast_to(B, (c, d, n, n)).copy()),
+            "intercept": (("chain", "draw", "var"), np.zeros((c, d, n))),
+            "L": (("chain", "draw", "var1", "var2"), np.broadcast_to(np.eye(n), (c, d, n, n)).copy()),
+        })
+        y = np.random.default_rng(0).standard_normal((30, n))
+        data = VARData(endog=y, endog_names=["y1", "y2"], index=pd.date_range("2000", periods=30, freq="QS"))
+        fitted = FittedVAR.from_posterior(make_idata(posterior=posterior), data, 1)
+        identified = fitted.set_identification_strategy(Cholesky(ordering=["y1", "y2"]))
+        conditions = [VariablePath(variable="y1", values=np.array([np.nan, 1.0]))]
+
+        qs = [
+            identified
+            .structural_scenario(
+                steps=2, conditions=conditions, adjusting=["y1"], include_shock_uncertainty=density, seed=seed
+            )
+            .idata.posterior_predictive["plausibility"]
+            .values
+            for density, seed in ((False, 0), (True, 0), (True, 1))
+        ]
+        # Pin on y1 at step 2 loads B[0] on step-1 shocks and e_1 on step-2 shocks (P = I).
+        baseline = (B @ B @ y[-1])[0]
+        expected = (1.0 - baseline) ** 2 / (B[0] @ B[0] + 1.0)
+        for q in qs:
+            np.testing.assert_allclose(q, expected, rtol=1e-10)
+
 
 class TestFeasibility:
     def test_over_determination_errors_at_validation(self, identified_2v):
@@ -405,7 +443,7 @@ class TestPartialIdentification:
 
 
 class TestNaNShockMatrixGuard:
-    """#187: NaN draws are named, not surfaced as LAPACK's 'SVD did not converge'."""
+    """NaN draws are named, not surfaced as LAPACK's 'SVD did not converge'."""
 
     def test_nan_draws_error_before_the_rank_check(self, identified_long_run_nan_draws):
         with (
@@ -490,6 +528,49 @@ class TestNumericalGuards:
                 steps=3, shocks=[ShockPath(shock="y1", values=2.0)], adjusting=[], include_shock_uncertainty=False
             )
 
+    @staticmethod
+    def _scaled_identified(idata, data):
+        """Cholesky with column 0 rescaled by 10 — `P P' != Sigma`, as under `ProxySVAR(scale=)`."""
+
+        class _ScaledScheme:
+            scale = 10.0
+
+            def identify(self, L, var_names, posterior=None, data=None, n_lags=None):
+                P = L.copy()
+                P[..., 0] *= 10.0
+                return P
+
+            def shock_coords(self, n_vars):
+                return ["y1", "y2"]
+
+        return IdentifiedVAR.model_construct(
+            idata=idata, n_lags=1, data=data, var_names=["y1", "y2"], volatility=Constant(), scheme=_ScaledScheme()
+        )
+
+    @pytest.mark.parametrize("conditions", [None, [VariablePath(variable="y2", values=np.array([0.4]))]])
+    def test_scaled_scheme_draws_through_sigma_factor(self, synthetic_idata_2v, var_data_2v, identified_2v, conditions):
+        """#242: random shocks use the Sigma-consistent column, so bands match the unscaled scheme."""
+        scaled = self._scaled_identified(synthetic_idata_2v, var_data_2v)
+        kwargs = {"steps": 3, "conditions": conditions, "adjusting": ["y2"], "seed": 4}
+        np.testing.assert_allclose(
+            scaled.structural_scenario(**kwargs).idata.posterior_predictive["forecast"].values,
+            identified_2v.structural_scenario(**kwargs).idata.posterior_predictive["forecast"].values,
+            atol=1e-8,
+        )
+
+    def test_scaled_scheme_prescriptions_keep_scaled_column(self, synthetic_idata_2v, var_data_2v, identified_2v):
+        """#242: a prescribed shock still moves through the scheme's (scaled) column."""
+        scaled = self._scaled_identified(synthetic_idata_2v, var_data_2v)
+        kwargs = {"steps": 3, "adjusting": [], "include_shock_uncertainty": False}
+        with pytest.warns(UserWarning, match="one-standard-deviation"):
+            got = scaled.structural_scenario(shocks=[ShockPath(shock="y1", values=2.0)], **kwargs)
+        want = identified_2v.structural_scenario(shocks=[ShockPath(shock="y1", values=20.0)], **kwargs)
+        np.testing.assert_allclose(
+            got.idata.posterior_predictive["forecast"].values,
+            want.idata.posterior_predictive["forecast"].values,
+            atol=1e-8,
+        )
+
     def test_chi2_tail_uses_condition_only_q(self, identified_2v):
         """The chi^2_r reference excludes the prescribed |v_S|^2 term."""
         from scipy.stats import chi2
@@ -519,6 +600,22 @@ class TestPathUncertainty:
         np.testing.assert_allclose(hard_draws[:, :, :, 0], 0.4, atol=1e-8)
         assert soft_draws[:, :, 0, 0].std() > 10 * hard_draws[:, :, 0, 0].std()
 
+    def test_unconditional_band_at_pin_ignores_adjusting_subset(self, identified_2v):
+        """#243: the pinned coordinate keeps the full C C' spread, not C_A C_A'.
+
+        At the step-1 pin, the strict-subset solve and the all-adjusting
+        solve both reduce to `0.4 + L[1] @ xi` under a shared seed.
+        """
+        conditions = [VariablePath(variable="y2", values=np.array([0.4]))]
+        kwargs = {"steps": 3, "conditions": conditions, "seed": 9, "path_uncertainty": "unconditional"}
+        subset = identified_2v.structural_scenario(adjusting=["y2"], **kwargs)
+        full = identified_2v.structural_scenario(**kwargs)
+        np.testing.assert_allclose(
+            subset.idata.posterior_predictive["forecast"].values[:, :, 0, 1],
+            full.idata.posterior_predictive["forecast"].values[:, :, 0, 1],
+            atol=1e-8,
+        )
+
 
 class TestResultSurface:
     def test_scenario_result_fields_and_plot(self, identified_2v):
@@ -541,7 +638,7 @@ class TestResultSurface:
 
 
 class TestHeavyTailedErrorsRejected:
-    """structural_scenario is Gaussian-only (issue #152).
+    """structural_scenario is Gaussian-only.
 
     The ADPRR three-way partition draws the adjusting block from its
     Gaussian conditional law, and the plausibility statistic's chi-squared

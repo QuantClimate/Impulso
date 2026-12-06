@@ -141,6 +141,24 @@ def test_cholesky_at(pandemic, posterior):
     np.testing.assert_allclose(pandemic.cholesky_at(posterior, None), base)
 
 
+@pytest.mark.parametrize("T", [START, START + 2])
+def test_log_scales_rejects_break_outside_sample(pandemic, T):
+    """Every outbreak scale must be observed; an unobserved one is its Pareto(1, 1) prior (infinite mean)."""
+    with pytest.raises(ValueError, match="does not fit"):
+        pandemic.log_scales(THETA, T)
+
+
+def test_log_scales_accepts_break_ending_at_sample_end(pandemic):
+    assert pandemic.log_scales(THETA, START + 3).shape == (START + 3,)
+
+
+@pytest.mark.parametrize("t", [-1, 10])
+def test_cholesky_at_rejects_out_of_range_t(pandemic, posterior, t):
+    posterior = posterior.assign_attrs(in_sample_length=10)
+    with pytest.raises(ValueError, match="out of range"):
+        pandemic.cholesky_at(posterior, t)
+
+
 def test_forecast_cholesky_path_legacy_fallback_warns(pandemic, posterior):
     """Without the in_sample_length attr the legacy t*+3 anchor applies, with a warning."""
     base = posterior["L"].values
@@ -161,7 +179,7 @@ def test_forecast_cholesky_path_legacy_fallback_warns(pandemic, posterior):
 
 
 def test_forecast_cholesky_path_anchors_at_sample_end(pandemic, posterior):
-    """With the attr stamped, the forecast joins the in-sample path continuously (#120)."""
+    """With the attr stamped, the forecast joins the in-sample path continuously."""
     import warnings as _warnings
 
     stamped = posterior.copy(deep=True)

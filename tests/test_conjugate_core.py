@@ -18,6 +18,7 @@ from scipy.stats import multivariate_t as mvt
 from impulso._conjugate import (
     NIWPosterior,
     _pd_factor,
+    _prior_dof,
     ar1_residual_sd,
     draw_niw,
     log_marginal_likelihood,
@@ -111,6 +112,27 @@ def _sequential_logml(Y, X, Yd, Xd) -> float:
     return float(total)
 
 
+# ------------------------------------------------------------- ar1_residual_sd pinning
+
+
+class TestAr1ResidualSd:
+    """Pins `ar1_residual_sd` on a tiny fixed series."""
+
+    def test_pins_known_small_series(self):
+        """Two-column series, hand-solved AR(1)-with-constant OLS per column.
+
+        Column 0 = [1, 2, 4, 3]: regressing `y[1:]` on a constant and `y[:-1]` gives
+        `beta = (5/2, 3/14)`, residuals `(-5/7, 15/14, -5/14)`, sum of squares `25/14`,
+        and 1 residual degree of freedom (`T - 1 - 2 = 1`), so `sd = 5/sqrt(14)`.
+
+        Column 1 = [10, 8, 9, 7]: `beta = (12.5, -0.5)`, residuals `(0.5, 0.5, -1.0)`,
+        sum of squares `1.5`, same 1 degree of freedom, so `sd = sqrt(1.5)`.
+        """
+        y = np.array([[1.0, 10.0], [2.0, 8.0], [4.0, 9.0], [3.0, 7.0]])
+        expected = np.array([5.0 / np.sqrt(14.0), np.sqrt(1.5)])
+        np.testing.assert_allclose(ar1_residual_sd(y), expected, rtol=1e-12)
+
+
 # --------------------------------------------------------------- gate 1: posterior mean
 
 
@@ -173,6 +195,25 @@ class TestMarginalLikelihood:
         a_mat = np.eye(y.shape[0]) + x @ omega0 @ x.T
         scipy_val = mvt.logpdf(y.ravel(), loc=(x @ b0).ravel(), shape=(psi0 / d0) * a_mat, df=d0)
         assert abs(log_marginal_likelihood(y, x, yd, xd) - scipy_val) < 1e-7
+
+    def test_sur_soc_rows_count_as_observations(self):
+        """GLP (2015) append the SUR/SOC rows to the data and divide by their own ML.
+
+        So the evidence factorises as `ML(data + extra | Minnesota) / ML(extra | Minnesota)`
+        and the posterior dof include the `n + 1` extra rows.
+        """
+        series = _make_series(seed=1, n=3, t_full=120)
+        sigma = ar1_residual_sd(series)
+        y, x = _make_yx(series, 2)
+        kw = {"lam": 0.2, "decay": 2.0, "cross": 1.0, "sigma": sigma}
+        yb, xb = minnesota_dummies(series, 2, **kw)
+        yf, xf = minnesota_dummies(series, 2, mu_soc=1.0, mu_sur=1.0, **kw)
+        ye, xe = yf[len(yb) :], xf[len(xb) :]
+        stacked_y, stacked_x = np.vstack([y, ye]), np.vstack([x, xe])
+
+        glp = log_marginal_likelihood(stacked_y, stacked_x, yb, xb) - log_marginal_likelihood(ye, xe, yb, xb)
+        assert log_marginal_likelihood(y, x, yf, xf) == pytest.approx(glp, abs=1e-8)
+        assert niw_posterior(y, x, yf, xf).nu == niw_posterior(stacked_y, stacked_x, yb, xb).nu
 
 
 # ------------------------------------------------------------- gate 3: Jacobian exactness
@@ -338,6 +379,135 @@ class TestNIWPrior:
         yd_exp, xd_exp = prior.build_dummies(series, 1, ar1_residual_sd(series))
         assert np.array_equal(xd_auto, xd_exp)
         assert np.array_equal(yd_auto, yd_exp)
+
+
+class TestNIWOwnLagMean:
+    """`NIWPrior.own_lag_mean` is the per-variable prior mean on each own first lag."""
+
+    @staticmethod
+    def _random_walk_dummies(series, n_lags, *, lam, sigma, mu_sur, mu_soc):
+        """The dummies as `minnesota_dummies` built them before `own_lag_mean` existed.
+
+        Written out from the pre-change code (decay 2, cross 1): own first lag prior mean
+        1, and one sum-of-coefficients row per variable.
+        """
+        n = series.shape[1]
+        k = 1 + n * n_lags
+        y0 = series[:n_lags].mean(axis=0)
+        mag = (np.arange(1, n_lags + 1)[:, None] ** (2.0 / 2.0)) * sigma[None, :] / (lam * np.sqrt(1.0))
+        x_lag = np.zeros((n * n_lags, k))
+        x_lag[np.arange(n * n_lags), 1 + np.arange(n * n_lags)] = mag.reshape(-1)
+        y_lag = np.zeros((n * n_lags, n))
+        y_lag[np.arange(n), np.arange(n)] = mag[0]
+        x_const = np.zeros((1, k))
+        x_const[0, 0] = 1.0 / np.sqrt(10e6)
+        x_blocks = [x_lag, np.zeros((n, k)), x_const]
+        y_blocks = [y_lag, np.diag(sigma), np.zeros((1, n))]
+        if mu_sur is not None:
+            w = 1.0 / mu_sur
+            x_sur = np.zeros((1, k))
+            x_sur[0, 0] = w
+            x_sur[0, 1:] = w * np.tile(y0, n_lags)
+            x_blocks.append(x_sur)
+            y_blocks.append((w * y0).reshape(1, n))
+        if mu_soc is not None:
+            w = 1.0 / mu_soc
+            x_soc = np.zeros((n, k))
+            x_soc[:, 1:] = w * np.tile(np.diag(y0), n_lags)
+            x_blocks.append(x_soc)
+            y_blocks.append(w * np.diag(y0))
+        return np.vstack(y_blocks), np.vstack(x_blocks)
+
+    @staticmethod
+    def _prior_mean(yd: np.ndarray, xd: np.ndarray) -> np.ndarray:
+        """Prior mean `B0 = (Xd' Xd)^-1 Xd' Yd` of shape `(k, n)`: row `1 + j` is lag 1 of variable `j`."""
+        return np.linalg.solve(xd.T @ xd, xd.T @ yd)
+
+    @pytest.mark.parametrize(("mu_sur", "mu_soc"), [(None, None), (0.7, 0.5)], ids=["minnesota_only", "sur_and_soc"])
+    def test_default_reproduces_the_random_walk_dummies_exactly(self, mu_sur, mu_soc):
+        series = _make_series(seed=3, n=3, t_full=40)
+        sigma = ar1_residual_sd(series)
+        prior = NIWPrior(tightness=0.25, single_unit_root=mu_sur, sum_of_coefficients=mu_soc)
+        yd, xd = prior.build_dummies(series, 2, sigma)
+        yd_old, xd_old = self._random_walk_dummies(series, 2, lam=0.25, sigma=sigma, mu_sur=mu_sur, mu_soc=mu_soc)
+        assert np.array_equal(yd, yd_old)
+        assert np.array_equal(xd, xd_old)
+
+    @pytest.mark.parametrize("own_lag_mean", [1.0, (1.0, 1.0, 1.0), [1, 1, 1]])
+    def test_explicit_ones_match_the_default(self, own_lag_mean):
+        series = _make_series(seed=3, n=3, t_full=40)
+        sigma = ar1_residual_sd(series)
+        kw = {"tightness": 0.25, "single_unit_root": 0.7, "sum_of_coefficients": 0.5}
+        yd_default, xd_default = NIWPrior(**kw).build_dummies(series, 2, sigma)
+        yd, xd = NIWPrior(own_lag_mean=own_lag_mean, **kw).build_dummies(series, 2, sigma)
+        assert np.array_equal(yd, yd_default)
+        assert np.array_equal(xd, xd_default)
+
+    def test_growth_rates_get_prior_mean_zero(self):
+        """Four growth rates centred on white noise, three persistent series on a random walk."""
+        series = _make_series(seed=5, n=7, t_full=60)
+        sigma = ar1_residual_sd(series)
+        prior = NIWPrior(own_lag_mean=(0, 0, 0, 0, 1, 1, 1))
+        yd, xd = prior.build_dummies(series, 2, sigma)
+
+        b0 = self._prior_mean(yd, xd)
+        np.testing.assert_allclose(b0[1:8], np.diag([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]), rtol=0, atol=1e-10)
+        np.testing.assert_allclose(b0[8:], 0.0, rtol=0, atol=1e-10)  # second lag
+        np.testing.assert_allclose(b0[0], 0.0, rtol=0, atol=1e-10)  # intercept
+        # The prior variances do not depend on the mean.
+        _, xd_default = NIWPrior().build_dummies(series, 2, sigma)
+        assert np.array_equal(xd, xd_default)
+
+    def test_sum_of_coefficients_row_is_multiplied_by_own_lag_mean(self):
+        """Banbura-Giannone-Reichlin (2010, eq. 9): variable i's row times own_lag_mean[i]; mean 0 drops it."""
+        series = _make_series(seed=6, n=3, t_full=40)
+        sigma = ar1_residual_sd(series)
+        yd_default, xd_default = NIWPrior(sum_of_coefficients=2.0).build_dummies(series, 2, sigma)
+        yd, xd = NIWPrior(sum_of_coefficients=2.0, own_lag_mean=(0.0, 0.5, 1.0)).build_dummies(series, 2, sigma)
+
+        # The default has one sum-of-coefficients row per variable; the first variable's is gone.
+        assert yd.shape[0] == yd_default.shape[0] - 1
+        weights = np.array([[0.5], [1.0]])
+        np.testing.assert_allclose(yd[-2:], weights * yd_default[-2:], rtol=1e-15, atol=0)
+        np.testing.assert_allclose(xd[-2:], weights * xd_default[-2:], rtol=1e-15, atol=0)
+
+    def test_all_zero_means_leave_no_sum_of_coefficients_row(self):
+        """A dropped row adds no inverse-Wishart degree of freedom: the prior equals the one without the block."""
+        series = _make_series(seed=6, n=3, t_full=40)
+        sigma = ar1_residual_sd(series)
+        yd, xd = NIWPrior(sum_of_coefficients=2.0, own_lag_mean=0.0).build_dummies(series, 2, sigma)
+        yd_off, xd_off = NIWPrior(own_lag_mean=0.0).build_dummies(series, 2, sigma)
+        assert np.array_equal(yd, yd_off)
+        assert np.array_equal(xd, xd_off)
+        assert _prior_dof(3, xd) == 3 + 2
+
+    def test_single_unit_root_row_ignores_own_lag_mean(self):
+        series = _make_series(seed=6, n=3, t_full=40)
+        sigma = ar1_residual_sd(series)
+        yd_default, xd_default = NIWPrior(single_unit_root=0.5).build_dummies(series, 2, sigma)
+        yd, xd = NIWPrior(single_unit_root=0.5, own_lag_mean=(0.0, 0.5, 1.0)).build_dummies(series, 2, sigma)
+        assert np.array_equal(yd[-1], yd_default[-1])
+        assert np.array_equal(xd[-1], xd_default[-1])
+
+    @pytest.mark.parametrize("own_lag_mean", [(0.0, 1.0), (0.0, 1.0, 1.0, 1.0)])
+    def test_wrong_length_raises(self, own_lag_mean):
+        series = _make_series(seed=2, n=3, t_full=30)
+        prior = NIWPrior(own_lag_mean=own_lag_mean)
+        with pytest.raises(ValueError, match="own_lag_mean must be a scalar or have 3 entries"):
+            prior.build_dummies(series, 1)
+
+    @pytest.mark.parametrize("own_lag_mean", [np.nan, np.inf, (0.0, -np.inf, 1.0)])
+    def test_non_finite_raises(self, own_lag_mean):
+        with pytest.raises(ValidationError, match="finite"):
+            NIWPrior(own_lag_mean=own_lag_mean)
+
+    @pytest.mark.parametrize("own_lag_mean", [0.3, (0.0, 1.0, 0.7)])
+    def test_round_trips(self, own_lag_mean):
+        prior = NIWPrior(sum_of_coefficients=1.0, own_lag_mean=own_lag_mean)
+        restored = NIWPrior.model_validate(prior.model_dump())
+        assert restored == prior
+        assert restored.own_lag_mean == own_lag_mean
+        assert NIWPrior.model_validate_json(prior.model_dump_json()) == prior
 
 
 class TestNumericalRobustness:

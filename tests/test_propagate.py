@@ -161,10 +161,22 @@ class TestPropagateContributions:
         A = [rng.normal(scale=0.3, size=(C, D, n, n)) for _ in range(p)]
         impact = rng.normal(size=(C, D, T, n, S))
 
-        summed = propagate_contributions(A, impact).sum(axis=-1)
         direct = propagate(A, impact.sum(axis=-1), np.zeros((p, n)))
+        summed = propagate_contributions(A, impact).sum(axis=-1)
 
         np.testing.assert_allclose(summed, direct, atol=1e-12)
+
+    def test_accumulates_in_place(self):
+        """No second impact-sized buffer: the result is written into `impact`."""
+        rng = np.random.default_rng(0)
+        A = [rng.normal(scale=0.3, size=(1, 2, 2, 2)) for _ in range(2)]
+        impact = rng.normal(size=(1, 2, 5, 2, 3))
+        expected = propagate_contributions(A, impact.copy())
+
+        out = propagate_contributions(A, impact)
+
+        assert out is impact
+        np.testing.assert_allclose(out, expected, atol=1e-12)
 
 
 class TestPropagateContributionsErrors:

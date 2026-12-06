@@ -137,6 +137,26 @@ class TestProxySVARAlignment:
         med_ratio = np.median(P[:, :, 1, 0] / P[:, :, 0, 0])
         assert abs(med_ratio - 0.6) < 0.1
 
+    def test_nan_instrument_dates_are_dropped(self):
+        """A NaN on an overlapping date matches removing that date — not a silent Cholesky."""
+        data, idata, _P_true, instrument, L = _make_svar_world(relevance_noise=0.05)
+        with_nan = instrument.copy()
+        with_nan.iloc[10] = np.nan
+        kwargs = {"posterior": idata.posterior, "data": data, "n_lags": 1}
+        P_nan = ProxySVAR(instrument=with_nan, policy_variable="y1").identify(L, ["y1", "y2"], **kwargs)
+        P_drop = ProxySVAR(instrument=instrument.drop(instrument.index[10]), policy_variable="y1").identify(
+            L, ["y1", "y2"], **kwargs
+        )
+        np.testing.assert_allclose(P_nan, P_drop)
+        assert np.abs(P_nan - L).max() > 1e-3
+
+    def test_instrument_orthogonal_to_policy_residual_raises(self):
+        """Zero first-stage covariance makes the impact column undefined; refuse it."""
+        data, idata, _P_true, instrument, L = _make_svar_world()
+        scheme = ProxySVAR(instrument=instrument * 0.0, policy_variable="y1")
+        with pytest.raises(ValueError, match="not finite"):
+            scheme.identify(L, ["y1", "y2"], posterior=idata.posterior, data=data, n_lags=1)
+
     def test_disjoint_index_raises(self):
         data, idata, _P_true, instrument, L = _make_svar_world()
         disjoint = pd.Series(
@@ -239,6 +259,19 @@ class TestProxySVARGuardRails:
         ivar = self._identified(scale=10.0)
         with pytest.warns(UserWarning, match="unit-effect"):
             ivar.fevd(horizon=5)
+
+    def test_density_scenario_bands_invariant_to_scale(self):
+        """#242: structural_scenario draws through a Sigma factor, so `scale` leaves the bands unchanged."""
+        from impulso.scenario import VariablePath
+
+        kwargs = {"steps": 4, "conditions": [VariablePath(variable="y2", values=0.1)], "seed": 5}
+        scaled = self._identified(scale=10.0).structural_scenario(**kwargs)
+        sd = self._identified().structural_scenario(**kwargs)
+        np.testing.assert_allclose(
+            scaled.idata.posterior_predictive["forecast"].values,
+            sd.idata.posterior_predictive["forecast"].values,
+            atol=1e-8,
+        )
 
     def test_hd_collapses_unidentified_to_remainder(self):
         ivar = self._identified()

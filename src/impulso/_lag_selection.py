@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+from impulso._design import build_lag_design_matrix
 from impulso.data import VARData
 from impulso.results import LagOrderResult
 
@@ -11,7 +12,9 @@ def select_lag_order(data: VARData, max_lags: int = 12) -> LagOrderResult:
     """Select optimal VAR lag order using AIC, BIC, and Hannan-Quinn.
 
     Uses OLS estimation (fast) to compute information criteria for each
-    candidate lag order from 1 to max_lags.
+    candidate lag order from 1 to max_lags. Every candidate is fitted on the
+    same last `T - max_lags` observations, so the criteria are comparable
+    (Lütkepohl 2005, §4.3; as statsmodels' `VAR.select_order`).
 
     Args:
         data: VARData instance.
@@ -19,20 +22,29 @@ def select_lag_order(data: VARData, max_lags: int = 12) -> LagOrderResult:
 
     Returns:
         LagOrderResult with optimal lag orders and full criteria table.
+
+    Raises:
+        ValueError: If the largest model has at least as many regressors as
+            the `T - max_lags` estimation rows; its residual covariance is
+            then singular and `max_lags` would always win.
     """
-    y = data.endog
+    y, exog = data.endog, data.exog
     T, n = y.shape
+    k = 0 if exog is None else exog.shape[1]
+    if T - max_lags <= 1 + n * max_lags + k:
+        raise ValueError(
+            f"max_lags={max_lags} leaves {T - max_lags} observations for {1 + n * max_lags + k} regressors per "
+            "equation; lower max_lags or use a longer sample"
+        )
 
     results = []
     for p in range(1, max_lags + 1):
-        # Build lagged regressor matrix
-        Y = y[p:]  # (T-p, n)
+        start = max_lags - p
+        Y, x_lag, x_exog = build_lag_design_matrix(y[start:], p, None if exog is None else exog[start:])
         T_eff = Y.shape[0]
-        X_parts = [np.ones((T_eff, 1))]  # intercept
-        for lag in range(1, p + 1):
-            X_parts.append(y[p - lag : T - lag])
-        if data.exog is not None:
-            X_parts.append(data.exog[p:])
+        X_parts = [np.ones((T_eff, 1)), x_lag]  # intercept + lag-major regressors
+        if x_exog is not None:
+            X_parts.append(x_exog)
         X = np.hstack(X_parts)  # (T_eff, 1 + n*p + k)
 
         # OLS

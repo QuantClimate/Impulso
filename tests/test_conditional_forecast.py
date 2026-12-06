@@ -455,6 +455,16 @@ class TestGuards:
         with pytest.raises(ValueError, match="no B_exog"):
             fitted_2v.conditional_forecast(steps=4, exog_future=np.zeros((4, 1)))
 
+    def test_non_finite_exog_future_errors(self):
+        fitted = _single_draw_fitted_exog()
+        with pytest.raises(ValueError, match="exog_future must be finite"):
+            fitted.forecast(steps=2, exog_future=np.array([[np.nan], [1.0]]))
+
+    @pytest.mark.parametrize("value", [np.inf, -np.inf, np.array([1.0, np.inf])])
+    def test_infinite_pin_rejected(self, value):
+        with pytest.raises(ValueError, match="infinite"):
+            VariablePath(variable="y1", values=value)
+
 
 class TestReproducibility:
     def test_same_seed_same_result(self, fitted_2v):
@@ -488,7 +498,7 @@ class TestResultSurface:
 
 
 class TestHeavyTailedErrorsRejected:
-    """conditional_forecast is Gaussian-only (issue #152).
+    """conditional_forecast is Gaussian-only.
 
     The Waggoner-Zha constrained draw *is* the Gaussian conditional-law
     formula and the plausibility statistic's chi-squared reference assumes
