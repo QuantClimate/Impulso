@@ -1,5 +1,7 @@
 """Tests for plotting functions."""
 
+import itertools
+
 import matplotlib
 import numpy as np
 import xarray as xr
@@ -184,6 +186,14 @@ class TestPlotHistoricalDecomposition:
         first_bar = ax.patches[0]
         assert first_bar.get_width() >= 28  # one month, in matplotlib date units (days)
         assert mdates.num2date(first_bar.get_x() + first_bar.get_width() / 2).date() == result.median().index[0].date()
+        # Uneven month lengths must not make neighbouring bars overlap (first shock's positive bars).
+        bars = ax.patches[: len(result.median().index)]
+        for left, right in itertools.pairwise(bars):
+            assert left.get_x() + left.get_width() <= right.get_x() + 1e-9
+
+    def test_single_period_renders_bar(self):
+        fig = plot_historical_decomposition(_make_hd_result(T=1, freq="MS"))
+        assert fig.axes[0].patches[0].get_width() > 0
 
 
 def test_plot_volatility_returns_figure(synthetic_sv_idata):
