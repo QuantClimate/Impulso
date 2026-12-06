@@ -163,6 +163,7 @@ class TestFittedVARFast:
 
 
 class TestFittedVARVolatility:
+    @pytest.mark.slow
     def test_fitted_var_carries_volatility(self, var_data_2v):
         """FittedVAR must expose the volatility process used at fit time."""
         from impulso.protocols import VolatilityProcess
@@ -177,6 +178,7 @@ class TestFittedVARVolatility:
         assert isinstance(fitted.volatility, Constant)
         assert fitted.volatility.name == "constant"
 
+    @pytest.mark.slow
     def test_fitted_var_volatility_round_trips_explicit(self, var_data_2v):
         """A custom Constant() instance passed to VAR is preserved on FittedVAR."""
         from impulso.samplers import NUTSSampler

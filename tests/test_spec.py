@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from impulso._arviz_compat import make_idata
 from impulso._conjugate import ar1_residual_sd
@@ -1140,9 +1140,40 @@ class TestVARSpecRoundTrip:
             pytest.param(
                 {"volatility": StochasticVolatility(prior=SVDefaultPrior())}, id="volatility_sv_nested_prior_object"
             ),
+            pytest.param(
+                {"volatility": StochasticVolatility(prior=SVDefaultPrior(mu_scale=3.0, phi_a=10.0))},
+                id="volatility_sv_nested_prior_object_custom",
+            ),
         ],
     )
     def test_round_trips_through_model_dump(self, kwargs):
         spec = VAR(lags=2, **kwargs)
         assert VAR.model_validate(spec.model_dump()) == spec
         assert VAR.model_validate(spec.model_dump(mode="json")) == spec
+
+    def test_custom_prior_payload_fails_loudly_instead_of_reloading_as_minnesota(self):
+        """#379: a third-party pydantic prior used to reload as a default `MinnesotaPrior`."""
+
+        class FlatPrior(BaseModel):
+            scale: float = 10.0
+
+            def build_priors(self, n_vars, n_lags, *, sigma):
+                k = n_vars * n_lags
+                return {"B_mu": np.zeros((n_vars, k)), "B_sigma": np.full((n_vars, k), self.scale)}
+
+        payload = VAR(lags=1, prior=FlatPrior()).model_dump(mode="json")
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate(payload)
+
+    def test_untagged_minnesota_shaped_payload_is_rejected(self):
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate({"lags": 1, "prior": {"tightness": 0.2}})
+
+    def test_unknown_prior_tag_is_rejected(self):
+        with pytest.raises(ValidationError):
+            VAR.model_validate({"lags": 1, "prior": {"name": "flat", "scale": 10.0}})
+
+    def test_untagged_sv_prior_payload_is_rejected(self):
+        payload = {"lags": 1, "volatility": {"name": "sv", "prior": {"mu_scale": 5.0}}}
+        with pytest.raises(ValidationError, match="untagged prior payload"):
+            VAR.model_validate(payload)

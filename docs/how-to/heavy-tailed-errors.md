@@ -106,22 +106,16 @@ Both fits carry a pointwise log-likelihood, so ArviZ compares them directly:
 ```python
 import arviz as az
 
-from impulso import VAR, NUTSSampler
+from impulso import VAR
 
-sampler = NUTSSampler(nuts_sampler="pymc")
-gaussian = VAR(lags=4).fit(data, sampler=sampler)
-student = VAR(lags=4, error_dist="student_t").fit(data, sampler=sampler)
+gaussian = VAR(lags=4).fit(data)
+student = VAR(lags=4, error_dist="student_t").fit(data)
 
 az.compare({"gaussian": gaussian.idata, "student_t": student.idata})
 ```
 
-:::{admonition} Sampler backend
-:class: note
-`nuts_sampler="pymc"` is required here. The nutpie backend ignores the
-`idata_kwargs` that request the `log_likelihood` group, so a nutpie-sampled
-`InferenceData` has nothing for `az.compare` to read. This is a pre-existing
-quirk of the nutpie integration, not specific to Student-t errors.
-:::
+`NUTSSampler` computes the `log_likelihood` group after sampling, so this works
+with either NUTS backend (nutpie or PyMC).
 
 (limitations)=
 ## Limitations

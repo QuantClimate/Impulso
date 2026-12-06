@@ -1,12 +1,13 @@
 """IdentifiedVAR — structural VAR with identified shocks."""
 
 import warnings
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from impulso._arviz_compat import InferenceDataLike, make_idata
 from impulso._base import ImpulsoBaseModel
@@ -84,6 +85,18 @@ class IdentifiedVAR(ImpulsoBaseModel):
     # invariant attribute rule.
     error_dist: ErrorDistribution = Field(default_factory=Gaussian)  # ty: ignore[invalid-assignment]
     scheme: IdentificationScheme  # P3: needed for at= queries
+    _shock_matrix_cache: dict[int | str | None, xr.DataArray] = PrivateAttr(default_factory=dict)
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Copy the model; a copy with changed fields starts with an empty `shock_matrix` cache.
+
+        Pydantic carries private attributes into the copy, so without the reset a copy
+        with a new `scheme` (or posterior) would serve the original's memoised shock matrix.
+        """
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            copied._shock_matrix_cache = {}
+        return copied
 
     def _posterior(self) -> xr.Dataset:
         """The `posterior` group as an `xarray.Dataset`; see `impulso._posterior.posterior_dataset`.
@@ -125,8 +138,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
         # "last" and `0` must share one rotation draw.
         t = None if at == "all" else self._resolve_at(at)
         key = "all" if at == "all" else (t if self.volatility.is_time_varying else None)
-        cache_attr = f"_shock_matrix_cache_{key!r}"
-        cached = getattr(self, cache_attr, None)
+        cached = self._shock_matrix_cache.get(key)
         if cached is not None:
             return cached
 
@@ -174,7 +186,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
         if diagnostics:
             result.attrs.update(diagnostics)
 
-        object.__setattr__(self, cache_attr, result)
+        self._shock_matrix_cache[key] = result
         return result
 
     def _resolve_at(self, at: AtParam) -> int | None:
@@ -337,6 +349,9 @@ class IdentifiedVAR(ImpulsoBaseModel):
         rescaling (a `scale` attribute set to a float, as in
         `ProxySVAR(scale=...)`): variance shares are only interpretable
         under the one-standard-deviation convention.
+
+        `fevd_arr` is masked in place and returned; callers pass the
+        freshly built shares array, so no copy is needed.
         """
         import warnings
 
@@ -349,7 +364,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
                 UserWarning,
                 stacklevel=3,
             )
-            fevd_arr = fevd_arr.copy()
             fevd_arr[..., masked] = np.nan
         if getattr(self.scheme, "scale", None) is not None:
             warnings.warn(
@@ -363,8 +377,13 @@ class IdentifiedVAR(ImpulsoBaseModel):
         return fevd_arr
 
     @staticmethod
-    def _shares(mse_cum: np.ndarray, total: np.ndarray) -> np.ndarray:
-        """Normalise cumulative MSE contributions into variance shares.
+    def _shares(theta: np.ndarray) -> np.ndarray:
+        """Turn structural MA coefficients into variance shares, in place.
+
+        `theta` is `(..., H+1, response, shock)` and is overwritten: squared,
+        cumulated over the horizon axis, then normalised by the per-response
+        total. Working in place keeps the peak near one copy of the
+        `(C, D, [T,] H+1, n, n)` result instead of one per intermediate.
 
         The zero-total guard exists for the degenerate horizon-0 case; it
         must not swallow *undefined* draws. `NaN > 0` is `False`, so a
@@ -373,9 +392,15 @@ class IdentifiedVAR(ImpulsoBaseModel):
         nothing". Schemes can legitimately return NaN draws
         (`LongRunRestriction` blanks draws whose long-run multiplier is
         numerically undefined), so NaN is re-imposed after the guard.
+        A zero total means every squared term is zero, so skipping the
+        division leaves the guarded 0.0 already in place.
         """
-        shares = np.where(total > 0, mse_cum / total, 0.0)
-        return np.where(np.isnan(total), np.nan, shares)
+        np.square(theta, out=theta)
+        np.cumsum(theta, axis=-3, out=theta)
+        total = theta.sum(axis=-1, keepdims=True)
+        np.divide(theta, total, out=theta, where=total > 0)
+        np.copyto(theta, np.nan, where=np.isnan(total))
+        return theta
 
     def fevd(self, horizon: int = 20, at: AtParam = None) -> FEVDResult:
         """Compute forecast error variance decomposition.
@@ -407,10 +432,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
 
         if "time" in P.dims:
             Theta = Phi_arr[:, :, np.newaxis, :, :, :] @ P.values[:, :, :, np.newaxis, :, :]
-            mse_cum = np.cumsum(Theta**2, axis=3)
-            total = mse_cum.sum(axis=-1, keepdims=True)
-            fevd_arr = self._shares(mse_cum, total)
-            fevd_arr = self._fevd_guard(fevd_arr)
+            fevd_arr = self._fevd_guard(self._shares(Theta))
             fevd_da = xr.DataArray(
                 fevd_arr,
                 dims=["chain", "draw", "time", "horizon", "response", "shock"],
@@ -424,10 +446,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
             )
         else:
             Theta = Phi_arr @ P.values[:, :, np.newaxis, :, :]
-            mse_cum = np.cumsum(Theta**2, axis=2)
-            total = mse_cum.sum(axis=-1, keepdims=True)
-            fevd_arr = self._shares(mse_cum, total)
-            fevd_arr = self._fevd_guard(fevd_arr)
+            fevd_arr = self._fevd_guard(self._shares(Theta))
             fevd_da = xr.DataArray(
                 fevd_arr,
                 dims=["chain", "draw", "horizon", "response", "shock"],
@@ -492,12 +511,18 @@ class IdentifiedVAR(ImpulsoBaseModel):
         Returns:
             HistoricalDecompositionResult carrying the contribution draws
             (`"hd"`) and the deterministic baseline (`"baseline"`).
+
+        Raises:
+            ValueError: If `start`/`end` select no periods of the
+                lag-trimmed sample.
         """
         from impulso._propagate import propagate, propagate_contributions
         from impulso._residuals import reduced_form_residuals
         from impulso._scenario import resolve_output_window
 
         n_lags = self.n_lags
+        idx = self.data.index[n_lags:]
+        t_start, t_end = resolve_output_window(idx, start, end)
         posterior = self._posterior()
         resid = reduced_form_residuals(posterior, self.data, n_lags)
 
@@ -538,8 +563,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
             forcing += np.einsum("cdij,tj->cdti", exog_coefficient_draws(posterior), self.data.exog[n_lags:])
         baseline = propagate(A, forcing, self.data.endog[:n_lags])
 
-        idx = self.data.index[n_lags:]
-        t_start, t_end = resolve_output_window(idx, start, end)
         hd = hd[:, :, t_start:t_end]
         baseline = baseline[:, :, t_start:t_end]
 
@@ -629,15 +652,17 @@ class IdentifiedVAR(ImpulsoBaseModel):
         Returns:
             CounterfactualResult carrying the counterfactual draws and the
             actual path over the same window.
+
+        Raises:
+            ValueError: If `start`/`end` select no periods of the
+                lag-trimmed sample.
         """
         from impulso._scenario import counterfactual_paths, resolve_output_window
 
         n_lags = self.n_lags
-        y_cf = counterfactual_paths(self, list(shocks))
-
         idx = self.data.index[n_lags:]
         t_start, t_end = resolve_output_window(idx, start, end)
-        y_cf = y_cf[:, :, t_start:t_end]
+        y_cf = counterfactual_paths(self, list(shocks))[:, :, t_start:t_end]
         actual = self.data.endog[n_lags:][t_start:t_end]
 
         time_coord = ("time", idx[t_start:t_end])

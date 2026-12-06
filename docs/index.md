@@ -35,8 +35,8 @@ irf.plot()
 - **Economist-friendly API** — think in variables and lags, not tensors and MCMC chains
 - **Minnesota prior** — smart defaults with tunable hyperparameters for shrinkage
 - **Automatic lag selection** — AIC, BIC, and Hannan-Quinn criteria
-- **PyMC backend** — full Bayesian estimation with NUTS sampling
-- **Probabilistic forecasts** — posterior median, HDI credible intervals, tidy DataFrames
+- **PyMC backend** — full Bayesian estimation with the No-U-Turn Sampler (NUTS)
+- **Probabilistic forecasts** — posterior median, HDI credible intervals, pandas DataFrames
 - **Structural identification** — Cholesky and sign restriction schemes
 - **Built-in plotting** — IRF, FEVD, forecast, and historical decomposition plots
 
