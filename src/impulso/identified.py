@@ -492,12 +492,18 @@ class IdentifiedVAR(ImpulsoBaseModel):
         Returns:
             HistoricalDecompositionResult carrying the contribution draws
             (`"hd"`) and the deterministic baseline (`"baseline"`).
+
+        Raises:
+            ValueError: If `start`/`end` select no periods of the
+                lag-trimmed sample.
         """
         from impulso._propagate import propagate, propagate_contributions
         from impulso._residuals import reduced_form_residuals
         from impulso._scenario import resolve_output_window
 
         n_lags = self.n_lags
+        idx = self.data.index[n_lags:]
+        t_start, t_end = resolve_output_window(idx, start, end)
         posterior = self._posterior()
         resid = reduced_form_residuals(posterior, self.data, n_lags)
 
@@ -538,8 +544,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
             forcing += np.einsum("cdij,tj->cdti", exog_coefficient_draws(posterior), self.data.exog[n_lags:])
         baseline = propagate(A, forcing, self.data.endog[:n_lags])
 
-        idx = self.data.index[n_lags:]
-        t_start, t_end = resolve_output_window(idx, start, end)
         hd = hd[:, :, t_start:t_end]
         baseline = baseline[:, :, t_start:t_end]
 
@@ -629,15 +633,17 @@ class IdentifiedVAR(ImpulsoBaseModel):
         Returns:
             CounterfactualResult carrying the counterfactual draws and the
             actual path over the same window.
+
+        Raises:
+            ValueError: If `start`/`end` select no periods of the
+                lag-trimmed sample.
         """
         from impulso._scenario import counterfactual_paths, resolve_output_window
 
         n_lags = self.n_lags
-        y_cf = counterfactual_paths(self, list(shocks))
-
         idx = self.data.index[n_lags:]
         t_start, t_end = resolve_output_window(idx, start, end)
-        y_cf = y_cf[:, :, t_start:t_end]
+        y_cf = counterfactual_paths(self, list(shocks))[:, :, t_start:t_end]
         actual = self.data.endog[n_lags:][t_start:t_end]
 
         time_coord = ("time", idx[t_start:t_end])
