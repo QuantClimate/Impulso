@@ -155,9 +155,9 @@ ratio
 # %% [markdown]
 # Each entry is how many times wider the honest band is than the parameter-only band. The multiple is largest at `h=1` and shrinks as parameter uncertainty grows into the total — the opposite of the intuition that near-term forecasts are the certain ones.
 #
-# ## Tidy export
+# ## DataFrame export
 #
-# For downstream analysis or dashboarding, `.to_dataframe()` returns the median forecast in a tidy DataFrame format.
+# For downstream analysis or dashboarding, `.to_dataframe()` returns the median forecast as a wide DataFrame: one row per forecast step, one column per variable.
 
 # %%
 fcast.to_dataframe()
