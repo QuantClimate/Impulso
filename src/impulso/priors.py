@@ -20,6 +20,7 @@ class MinnesotaPrior(ImpulsoModel):
     stays a modelling choice rather than an estimand.
 
     Attributes:
+        name: Type tag (always `"minnesota"`), so a dumped prior reloads as this type.
         tightness: Overall shrinkage toward prior mean. Must be > 0. Always fixed, never
             estimated from the data.
         decay: How coefficients shrink on longer lags.
@@ -33,6 +34,7 @@ class MinnesotaPrior(ImpulsoModel):
             checked against `n_vars` in `build_priors`. Must be finite.
     """
 
+    name: Literal["minnesota"] = "minnesota"
     tightness: float = Field(0.1, gt=0)
     decay: Literal["harmonic", "geometric"] = "harmonic"
     cross_shrinkage: float = Field(0.5, gt=0, le=1)
