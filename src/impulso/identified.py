@@ -349,6 +349,9 @@ class IdentifiedVAR(ImpulsoBaseModel):
         rescaling (a `scale` attribute set to a float, as in
         `ProxySVAR(scale=...)`): variance shares are only interpretable
         under the one-standard-deviation convention.
+
+        `fevd_arr` is masked in place and returned; callers pass the
+        freshly built shares array, so no copy is needed.
         """
         import warnings
 
@@ -361,7 +364,6 @@ class IdentifiedVAR(ImpulsoBaseModel):
                 UserWarning,
                 stacklevel=3,
             )
-            fevd_arr = fevd_arr.copy()
             fevd_arr[..., masked] = np.nan
         if getattr(self.scheme, "scale", None) is not None:
             warnings.warn(
@@ -375,8 +377,13 @@ class IdentifiedVAR(ImpulsoBaseModel):
         return fevd_arr
 
     @staticmethod
-    def _shares(mse_cum: np.ndarray, total: np.ndarray) -> np.ndarray:
-        """Normalise cumulative MSE contributions into variance shares.
+    def _shares(theta: np.ndarray) -> np.ndarray:
+        """Turn structural MA coefficients into variance shares, in place.
+
+        `theta` is `(..., H+1, response, shock)` and is overwritten: squared,
+        cumulated over the horizon axis, then normalised by the per-response
+        total. Working in place keeps the peak near one copy of the
+        `(C, D, [T,] H+1, n, n)` result instead of one per intermediate.
 
         The zero-total guard exists for the degenerate horizon-0 case; it
         must not swallow *undefined* draws. `NaN > 0` is `False`, so a
@@ -385,9 +392,15 @@ class IdentifiedVAR(ImpulsoBaseModel):
         nothing". Schemes can legitimately return NaN draws
         (`LongRunRestriction` blanks draws whose long-run multiplier is
         numerically undefined), so NaN is re-imposed after the guard.
+        A zero total means every squared term is zero, so skipping the
+        division leaves the guarded 0.0 already in place.
         """
-        shares = np.where(total > 0, mse_cum / total, 0.0)
-        return np.where(np.isnan(total), np.nan, shares)
+        np.square(theta, out=theta)
+        np.cumsum(theta, axis=-3, out=theta)
+        total = theta.sum(axis=-1, keepdims=True)
+        np.divide(theta, total, out=theta, where=total > 0)
+        np.copyto(theta, np.nan, where=np.isnan(total))
+        return theta
 
     def fevd(self, horizon: int = 20, at: AtParam = None) -> FEVDResult:
         """Compute forecast error variance decomposition.
@@ -419,10 +432,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
 
         if "time" in P.dims:
             Theta = Phi_arr[:, :, np.newaxis, :, :, :] @ P.values[:, :, :, np.newaxis, :, :]
-            mse_cum = np.cumsum(Theta**2, axis=3)
-            total = mse_cum.sum(axis=-1, keepdims=True)
-            fevd_arr = self._shares(mse_cum, total)
-            fevd_arr = self._fevd_guard(fevd_arr)
+            fevd_arr = self._fevd_guard(self._shares(Theta))
             fevd_da = xr.DataArray(
                 fevd_arr,
                 dims=["chain", "draw", "time", "horizon", "response", "shock"],
@@ -436,10 +446,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
             )
         else:
             Theta = Phi_arr @ P.values[:, :, np.newaxis, :, :]
-            mse_cum = np.cumsum(Theta**2, axis=2)
-            total = mse_cum.sum(axis=-1, keepdims=True)
-            fevd_arr = self._shares(mse_cum, total)
-            fevd_arr = self._fevd_guard(fevd_arr)
+            fevd_arr = self._fevd_guard(self._shares(Theta))
             fevd_da = xr.DataArray(
                 fevd_arr,
                 dims=["chain", "draw", "horizon", "response", "shock"],
