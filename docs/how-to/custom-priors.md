@@ -1,6 +1,7 @@
 # Writing a Custom Prior
 
-Impulso uses `typing.Protocol` for extensibility. You can write your own prior by implementing the `Prior` protocol.
+Impulso uses Python's `typing.Protocol` for custom lag-coefficient priors. Any class
+implementing `Prior` works without subclassing.
 
 ## The Prior protocol
 
@@ -13,12 +14,18 @@ class MyPrior:
     def build_priors(self, n_vars: int, n_lags: int, *, sigma: np.ndarray) -> dict: ...
 ```
 
-Your `build_priors` method must return a dictionary with keys `"B_mu"` and `"B_sigma"`, both NumPy arrays of shape `(n_vars, n_vars * n_lags)`.
+`build_priors` returns a dict mapping `"B_mu"` and `"B_sigma"` to `(n_vars, n_vars * n_lags)`
+NumPy arrays, setting independent Normal priors on the lag-coefficient matrix `B`. Rows index
+equations; columns run lag-major (lag 1 across all variables, then lag 2, up to `n_lags`):
 
-- `B_mu`: Prior mean for VAR coefficient matrix
-- `B_sigma`: Prior standard deviation for VAR coefficient matrix
+- **`B_mu`:** prior means.
+- **`B_sigma`:** prior standard deviations.
 
-`sigma` is required and keyword-only: a per-endogenous-variable scale, shape `(n_vars,)`, that `VAR.fit` computes once via `impulso._conjugate.ar1_residual_sd(data.endog)` and passes to whichever `Prior` it holds. `MinnesotaPrior` uses it to scale each cross-lag prior standard deviation by `sigma[i] / sigma[j]` — see [The Minnesota Prior](../explanation/minnesota-prior.md#scope-and-caveats). A prior with no use for the data's scale still has to accept the argument; it can simply ignore it, as `FlatPrior` does below.
+`sigma` is a required keyword-only `(n_vars,)` array. `VAR.fit` computes it once via
+`impulso.ar1_residual_sd(data.endog)` (the AR(1) residual standard deviation of each series)
+and passes it to `build_priors`. `MinnesotaPrior` scales cross-lag standard deviations by
+`sigma[i] / sigma[j]` ([The Minnesota Prior](../explanation/minnesota-prior.md#scope-and-caveats)).
+Scale-free priors must still accept `sigma` and may ignore it, as `FlatPrior` does below.
 
 ## Example: Flat prior
 

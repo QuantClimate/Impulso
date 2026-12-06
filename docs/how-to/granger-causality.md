@@ -1,15 +1,15 @@
 # Granger Causality and Toda-Yamamoto
 
-Granger causality asks whether one variable's past improves the prediction
-of another beyond that other variable's own past. Impulso answers it as a
-posterior over a *magnitude* rather than as a hypothesis test, and it will
-not hand you a probability that there is no causality — the last section
-explains why not.
+Granger causality asks whether past values of one variable improve forecasts of
+another beyond its own history. Impulso estimates the posterior magnitude of
+those lag coefficients rather than running a binary hypothesis test, and omits
+a probability of exact non-causality (see [Why there is no probability of no
+causality](#why-there-is-no-probability-of-no-causality)).
 
 ## Query a fitted model
 
-The query lives on the reduced-form object. No identification scheme is
-involved: it reads the reduced-form coefficients directly.
+Call `granger_causality` on `FittedVAR` (the reduced-form posterior, before
+structural identification) to read the lag coefficients directly:
 
 ```python
 from impulso import VAR, VARData
@@ -21,9 +21,9 @@ result = fitted.granger_causality("co2", "temperature")
 result.summary()
 ```
 
-The pair is ordered. `granger_causality("co2", "temperature")` tests the
-lags of carbon dioxide in the temperature equation; swapping the arguments
-asks the other question, and the two answers are unrelated.
+The `(cause, effect)` pair is ordered: `granger_causality("co2", "temperature")`
+evaluates carbon dioxide lags in the temperature equation, whereas swapping
+them tests the opposite direction and yields an independent result.
 
 ## Read the summary
 
@@ -35,102 +35,96 @@ L2      -0.06      -0.19       0.07
 norm     0.32       0.20       0.45
 ```
 
-One row per tested lag, then the headline. `norm` is the Euclidean norm of
-the tested coefficients, `‖b‖ = sqrt(sum_k b_k²)`, computed draw by draw —
-so its posterior is a posterior for the joint strength of the whole lag
-block, not a summary of the per-lag medians. `hdi_lower` and `hdi_upper`
-bound the highest-density interval (HDI), 89% by default; pass
+The summary table lists one row per tested lag (`L1`, `L2`, ...) followed by
+the joint `norm` row. Impulso evaluates the Euclidean norm
+`‖b‖ = sqrt(sum_k b_k²)` on each posterior draw, so `norm` summarises the joint
+strength of the whole lag block (which differs from the norm of the per-lag
+medians). `hdi_lower` and `hdi_upper` bound the narrowest interval containing
+89% of the posterior mass (the highest-density interval, HDI); pass
 `summary(prob=0.95)` for a different mass.
 
-Keeping the per-lag rows matters: a strong first lag with an offsetting
-second lag is a different finding from two moderate ones, and the norm alone
-cannot tell them apart.
+Inspect the per-lag rows alongside `norm`: a large positive first lag offset by
+a negative second lag can match the norm of two moderate positive lags while
+implying different dynamics.
 
-By default the draws are standardised — multiplied by
-`sd(cause) / sd(effect)`, both sample standard deviations of the estimation
-data — so a magnitude reads as standard deviations of the effect per
-standard deviation of the cause. The factor is on the result as `scale`.
-Pass `standardize=False` for raw coefficient units.
+By default, Impulso standardises draws by `sd(cause) / sd(effect)` (the sample
+standard deviations in the estimation data), reporting standard deviations of
+the effect per standard deviation of the cause. `result.scale` stores this
+multiplier; pass `standardize=False` for raw coefficient units.
 
 ## Put a number on "practically zero"
 
-Supply a region of practical equivalence (ROPE) — the magnitude below which
-you would call the relationship negligible — and the result also reports
-`p_rope`:
+Supply a region of practical equivalence (ROPE, the magnitude below which an
+effect is negligible) to add `p_rope` as an attribute and on the `norm` row of
+`summary()`:
 
 ```python
 result = fitted.granger_causality("co2", "temperature", rope=0.05)
 result.p_rope        # P(||b|| < 0.05 | data)
 ```
 
-There is deliberately no default. The ROPE is where your judgement about
-what counts as a small effect enters, and it belongs in the write-up next to
-the number it produced. In standardised units it is read as "a shift of one
-standard deviation in the cause moves the effect by less than `rope`
-standard deviations".
+Impulso sets no default for `rope`, because domain judgement determines what
+counts as negligible. In standardised units, `rope=0.05` treats any joint
+lag-block norm below 0.05 standard deviations of the effect per standard
+deviation of the cause as practically zero. Report `rope` beside `p_rope`.
 
 ## Why there is no probability of no causality
 
-The obvious thing to want is `P(no causality | data)`. Impulso does not
-report it, because under the priors it fits that quantity is zero by
-construction and would be zero whatever the data said.
+Under Impulso's priors, the posterior probability of exact non-causality,
+`P(b = 0 | data)`, is identically zero regardless of the data. Every VAR
+coefficient carries a continuous prior: Normal under `MinnesotaPrior` and
+Normal-Inverse-Wishart under `NIWPrior`. Because a continuous distribution
+assigns probability zero to any point, `P(b = 0) = 0` holds a priori, and
+Bayes' rule cannot lift a zero prior probability above zero. A non-zero
+posterior probability of exact non-causality requires a prior with discrete
+point mass at zero (such as a spike-and-slab or edge-inclusion prior).
 
-Every coefficient in Impulso has a continuous prior — Normal under
-`MinnesotaPrior`, Normal-Inverse-Wishart under `NIWPrior`. A continuous
-distribution assigns probability zero to any single point, so
-`P(b = 0) = 0` before seeing the data. Conditioning cannot raise a
-probability from zero. A model that can answer the question needs a prior
-that puts a lump of mass on the null itself — a spike-and-slab, or an
-edge-inclusion prior over which coefficients are present at all — which is a
-different model, not a different summary of this one.
-
-So the honest reformulation is the ROPE one: not "is it exactly zero?" but
-"is it smaller than I would care about?". That is what `p_rope` answers, and
-it is only meaningful because you chose the threshold. Report `p_rope`
-together with the `rope` that produced it; alone it is uninterpretable.
+`p_rope` reframes the question in practical terms: what is the posterior
+probability that the joint effect falls below your threshold? Because that
+probability depends on the threshold, report `p_rope` alongside `rope`.
 
 ## Toda-Yamamoto for integrated systems
 
-Standard Granger inference assumes the VAR's asymptotics are the stationary
-ones. On integrated series they are not, and the usual fix — difference
-everything first — changes the question to one about growth rates and
-discards any long-run relationship.
+Standard Granger inference assumes stationary series. For integrated series
+(drifting with unit roots, such as I(1) variables), standard large-sample
+distributions fail; differencing every series avoids that failure, yet shifts
+the question to growth rates and discards cointegrating long-run
+relationships.
 
-Toda and Yamamoto (1995) offer a way around it: fit the VAR in levels with
-`p + d` lags, where `p` is the lag order you would have chosen and `d` the
-highest integration order in the system, then test only the first `p`. The
-extra `d` lags are not part of the hypothesis. They exist to restore the
-standard asymptotics.
+Toda and Yamamoto (1995) preserve the levels specification by fitting `p + d`
+lags, where `p` is the target lag order and `d` is the maximum integration
+order in the system, and testing only the first `p` lags. The `d` extra lags
+sit outside the test block, absorbing unit-root non-stationarity and restoring
+standard large-sample behaviour.
 
 ```python
 from impulso import toda_yamamoto
 
 result = toda_yamamoto(data, "co2", "temperature", lags=2, rope=0.05)
 
-result.n_lags_tested       # 2 — what the answer is about
-result.n_lags_fitted       # 3 — what was estimated
+result.n_lags_tested       # 2: what the answer is about
+result.n_lags_fitted       # 3: what was estimated
 result.augmentation        # 1
 result.augmentation_source # "integration_order"
 result.integration_order_result.summary()
 ```
 
-The test lag order is never silently changed to match the fitted one. Both
-numbers are on the result, and only the tested lags appear in `summary()`.
+`result` stores `n_lags_tested` and `n_lags_fitted` separately, and `summary()`
+reports only the first `n_lags_tested` lags. By default, `toda_yamamoto`
+obtains `d` from `integration_order`, which requires the `diagnostics` extra
+(`pip install "impulso[diagnostics]"`).
 
-`d` comes from `integration_order` unless you pass it. That call needs the
-optional `diagnostics` extra (`pip install "impulso[diagnostics]"`).
+### When diagnostics are inconclusive
 
-### When it refuses
+`integration_order` adds a variable to `inconclusive` if it stays
+non-stationary at `max_order` or if the Augmented Dickey-Fuller (ADF) and
+Kwiatkowski-Phillips-Schmidt-Shin (KPSS) tests conflict where differencing
+stops. In either case, `d_max` is only a lower bound on the true integration
+order, and an under-augmented Toda-Yamamoto fit is invalid.
 
-`integration_order` lists a variable in `inconclusive` when it is still
-non-stationary at `max_order`, or when the Augmented Dickey-Fuller (ADF) and
-Kwiatkowski-Phillips-Schmidt-Shin (KPSS) tests disagreed where the search
-stopped. In that case `d_max` is a floor rather than a finding: the true
-augmentation may be higher, and an under-augmented Toda-Yamamoto test is
-invalid.
-
-Rather than guess, `toda_yamamoto` raises, naming the variables. Read the
-table, decide, and pass the augmentation yourself:
+When `inconclusive` is non-empty, `toda_yamamoto` raises a `ValueError` naming
+the unsettled variables. Inspect the full table, choose an augmentation order,
+and pass `d` explicitly:
 
 ```python
 from impulso import integration_order
@@ -139,13 +133,13 @@ integration_order(data).summary()          # look at every level, per variable
 toda_yamamoto(data, "co2", "temperature", lags=2, d=2)
 ```
 
-Passing `d=` skips the diagnostics entirely — the decision is recorded as
-`augmentation_source="user"` — so it also works without `statsmodels`
-installed. `d=0` is legitimate: it is the plain Granger test, and it is what
-the diagnostics themselves return for a stationary system.
+Supplying `d` bypasses `integration_order` (recording
+`augmentation_source="user"`) and runs without `statsmodels`. Passing `d=0`
+runs an unaugmented levels fit, matching what diagnostics return for a
+stationary system.
 
-If you already ran the diagnostics, hand them over instead of paying for
-them twice:
+If you have already run `integration_order`, pass its result directly to avoid
+repeating the pretests:
 
 ```python
 diagnostics = integration_order(data)
@@ -154,11 +148,11 @@ toda_yamamoto(data, "co2", "temperature", lags=2, integration_order_result=diagn
 
 ### The manual route
 
-`toda_yamamoto` fits with the conjugate estimator, which draws in closed
-form — augmentation inflates the lag order, and this keeps that cheap. It
-therefore does not accept exogenous regressors, the NUTS estimator, or a
-stochastic-volatility process. For any of those, run the same three steps by
-hand:
+`toda_yamamoto` fits `ConjugateVAR` with an `NIWPrior`, drawing posterior
+samples in closed form so the extra `d` lags stay fast. Because that analytical
+estimator omits exogenous regressors, NUTS Markov chain Monte Carlo (MCMC)
+sampling, and stochastic volatility, run the three steps manually when you need
+those features:
 
 ```python
 from impulso import VAR, integration_order
@@ -168,13 +162,14 @@ fitted = VAR(lags=2 + d).fit(data)
 fitted.granger_causality("co2", "temperature", test_lags=2)
 ```
 
-`test_lags=2` is the whole trick: 2 + `d` lags are estimated, two are
-tested. The result records the untested lags as `augmentation`.
+Setting `test_lags=2` fits `2 + d` lags while evaluating only the first 2,
+recording the `d` held-back lags in `result.augmentation` with
+`augmentation_source="user"`.
 
-## A worked example, and what it does not license
+## A worked example and its limits
 
-Take deseasonalised Mauna Loa carbon dioxide and a global mean surface
-temperature series, both annual, both in levels:
+Consider two annual series in levels: deseasonalised atmospheric carbon dioxide
+from Mauna Loa and global mean surface temperature.
 
 ```python
 from impulso import VARData, integration_order, toda_yamamoto
@@ -189,50 +184,58 @@ forward.median(), forward.p_rope
 reverse.median(), reverse.p_rope
 ```
 
-Suppose the forward direction comes back with a large norm and a `p_rope`
-near zero, and the reverse with a small one. Here is precisely what may be
-said: *past carbon dioxide improves the prediction of temperature beyond
-temperature's own past, in this bivariate system, at these lags.* Nothing
-more. In particular:
+Suppose the forward direction returns a large norm with `p_rope` near zero,
+while the reverse returns a small norm. That result supports one narrow claim:
+*past carbon dioxide improves predictions of temperature beyond temperature's
+own past, within this two-variable system and lag structure.* Four limits bar
+stronger causal conclusions.
 
-**Granger causality is predictive precedence, not intervention.** It ranks
-information sets, not policies. It cannot tell you what temperature would do
-under a counterfactual emissions path — that is what
-`counterfactual` and `structural_scenario` are for, and they need an
-identification scheme.
+### Predictive precedence versus intervention
 
-**The bivariate system omits the other forcings.** Solar variability,
-volcanic and anthropogenic aerosols, and El Niño-Southern Oscillation all
-drive temperature and are correlated with the industrial era. A driver
-omitted from the system can manufacture apparent causality between the two
-variables that remain, or mask it.
+Granger causality compares forecasting information sets, estimating predictive
+precedence rather than the effect of an external intervention. To evaluate how
+temperature responds to a counterfactual emissions path, impose a structural
+identification scheme and call `IdentifiedVAR.counterfactual` or
+`IdentifiedVAR.structural_scenario`.
 
-**The physical coupling runs both ways.** Carbon dioxide forces temperature
-radiatively; temperature drives carbon dioxide back through ocean solubility
-and the response of respiration and the terrestrial carbon sink. A test that
-finds one direction "stronger" has found something about the sampling
-frequency and the lag structure, not about which mechanism is real.
+### Omitted forcings
 
-**Aggregation distorts lead-lag structure.** Annual means, and the smoothing
-inherent in ice-core and other proxy records, compress the timescales the
-test measures. A mechanism that operates within a year is invisible to
-annual data, and the smoothing can shift apparent leads by whole periods.
+A two-variable system excludes other climate forcings (external drivers of
+Earth's energy balance) and modes of variability, including solar variability,
+volcanic and anthropogenic aerosols, and the El Niño–Southern Oscillation
+(ENSO). An omitted driver correlated with industrial-era trends can induce
+spurious Granger causality between the included variables or mask a real link.
 
-The general warnings about unit-root testing on climate series apply here
-too, because Toda-Yamamoto consumes an integration order: see
+### Bidirectional physical coupling
+
+Carbon dioxide warms surface temperature through radiative forcing, while
+warming feeds back on atmospheric carbon dioxide through ocean solubility,
+ecosystem respiration, and the terrestrial carbon sink. A larger norm in one
+direction reflects how those processes project onto the sampling frequency and
+lag order, without ruling out the reverse physical mechanism.
+
+### Temporal aggregation
+
+Annual averaging and the natural smoothing of ice-core and other palaeoclimate
+proxy records compress the timescales a VAR can resolve. Any coupling operating
+within one year is invisible in annual data, and smoothing can shift apparent
+lead-lag relationships across periods.
+
+Because Toda-Yamamoto depends on an integration order, every unit-root caveat
+for climate series applies here; see
 [Stationarity pitfalls in climate data](climate-pitfalls.md).
 
 ## What to record
 
-- The **ordered pair** and the **direction**, both ways round if you ran
-  both. "X and Y are Granger-related" is not a result.
-- The **`rope`** alongside every `p_rope`. The number means nothing without
-  its threshold.
-- **`n_lags_tested` and `n_lags_fitted`**, not just the lag order. Under
-  augmentation these differ, and the difference is the point.
-- **`augmentation_source`**, and the integration-order table when the
-  diagnostics were consulted.
-- Whether the magnitudes are **standardised**, and the `scale` if not
-  obvious. Under lag augmentation the model is in levels, so the standard
-  deviations carry the series' trends and magnitudes compare best within one
-  fit.
+- **Ordered pair and direction:** Report `cause` and `effect` explicitly,
+  listing both directions separately if you test both.
+- **ROPE threshold:** Report `rope` alongside every `p_rope`, because the
+  probability is defined relative to that threshold.
+- **Tested and fitted lag orders:** Record both `n_lags_tested` and
+  `n_lags_fitted`, since lag augmentation sets them apart.
+- **Augmentation provenance:** Record `augmentation_source`, plus the full
+  `integration_order` table whenever diagnostics set `d`.
+- **Units and scale:** State whether draws are standardised and report `scale`.
+  Because Toda-Yamamoto fits in levels, sample standard deviations carry each
+  series' trend, so standardised magnitudes compare best within one fitted
+  model.

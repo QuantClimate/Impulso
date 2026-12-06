@@ -28,13 +28,23 @@
 #
 # # Oil supply news with an external instrument
 #
-# An OPEC announcement can move the oil price today even when it does not change production today. On 14 December 2006, for example, OPEC announced a cut of 500,000 barrels per day that would take effect the following February. Correspondingly, the oil price rose by about 2% on the announcement day as the market was reacting to news about future supply.
+# An OPEC announcement can move oil prices immediately without changing current production. On
+# 14 December 2006, OPEC announced a cut of 500,000 barrels per day effective the following
+# February; the oil price rose about 2% that day as traders priced in tighter future supply.
 #
-# {cite:t}`kaenzig2021` uses this timing to ask what happens after expectations of future oil supply deteriorate. The distinction from an unexpected loss of current production is important: {cite:t}`kilian2009` shows that oil-price movements with different origins have different macroeconomic consequences. A shortage today forces users to draw down inventories. News of a shortage tomorrow instead gives them a reason to build inventories whilst oil is still available, which is why inventories carry identifying information in structural models of the oil market.
+# {cite:t}`kaenzig2021` uses this timing to measure how the macroeconomy responds when
+# expectations of future oil supply deteriorate. {cite:t}`kilian2009` shows that oil-price moves
+# with different origins produce different macroeconomic effects: a current production shortfall
+# forces users to draw down inventories, whereas news of a future shortfall encourages them to
+# build inventories while oil remains available. Inventory movements therefore distinguish supply
+# news from a current supply disruption.
 #
-# This tutorial reproduces Känzig's six-variable oil-market VAR and then demonstrates how inference may be done in a Bayesian manner with Impulso. Identification is done through external instrument, or proxy {cite:p}`stockWatson2012,mertensRavn2013`, that we just described around changes in oil futures prices around OPEC announcements.
-#
-# The aim is deliberately narrow. The proxy identifies the shock associated with news about future oil supply; it does not turn every oil-price movement into an oil supply shock, nor does it identify all the other shocks in the system.
+# We reproduce Känzig's six-variable oil-market **vector autoregression (VAR)**, a linear system
+# predicting each monthly series from past values of all six, and re-estimate it as a Bayesian
+# model in Impulso. Announcement-day changes in oil futures prices serve as an **external
+# instrument** (or **proxy**) {cite:p}`stockWatson2012,mertensRavn2013` that isolates a single
+# structural shock, news about future oil supply, while leaving the other five shocks
+# unidentified.
 
 # %% tags=["remove-cell"]
 import logging
@@ -53,30 +63,50 @@ ci = os.environ.get("IMPULSO_DOCS_CI") == "1"
 # %% [markdown]
 # ## How the announcement surprise identifies one shock
 #
-# A VAR first removes the movements that can be predicted from past data. What remains is a vector of residuals, $u_t$. These residuals are still mixtures: an unexpectedly high oil price in a given month could reflect supply news, demand news, geopolitical events, or several shocks at once. A structural VAR writes that mixture as
+# A VAR first strips out movements predictable from past observations, leaving a vector of
+# **reduced-form residuals**, $u_t$. Each residual mixes distinct economic forces: an
+# unexpectedly high monthly oil price can reflect supply news, demand shifts, geopolitical
+# events, or a combination of shocks. A structural VAR writes that mixture as
 #
 # $$
 # u_t = P \varepsilon_t .
 # $$
 #
-# Here $\varepsilon_t$ collects the unobserved economic shocks, whilst each column of $P$ records how one of those shocks moves the six observed variables on impact.
+# Here $\varepsilon_t$ collects the six unobserved economic shocks, and each column of the
+# impact matrix $P$ records how one shock moves all six variables on impact. Let $p_1$ denote
+# the first column of $P$, the impact vector for the oil supply news shock $\varepsilon_{1t}$.
 #
-# Let $z_t$ denote the futures-price change around an OPEC announcement. It can isolate the oil supply news shock, $\varepsilon_{1t}$, under two assumptions {cite:p}`mertensRavn2013,stockWatson2018`:
+# Let $z_t$ denote the futures-price change around an OPEC announcement. It isolates
+# $\varepsilon_{1t}$ under two assumptions {cite:p}`mertensRavn2013,stockWatson2018`:
 #
-# - **Relevance:** the announcement surprise moves with oil supply news, so $\mathbb{E}[z_t \varepsilon_{1t}] = \phi \neq 0$.
-# - **Exogeneity:** it does not move systematically with the other structural shocks, so $\mathbb{E}[z_t \varepsilon_{jt}] = 0$ for $j \neq 1$.
+# - **Relevance:** the announcement surprise moves with oil supply news, so
+#   $\mathbb{E}[z_t \varepsilon_{1t}] = \phi \neq 0$.
+# - **Exogeneity:** the surprise is uncorrelated with the other five structural shocks, so
+#   $\mathbb{E}[z_t \varepsilon_{jt}] = 0$ for $j \neq 1$.
 #
-# Combining these two assumptions with the structural equation $u_t = P \varepsilon_t$ gives the moment condition at the heart of the method:
+# Combining these two assumptions with $u_t = P \varepsilon_t$ yields the moment condition
 #
 # $$
 # \mathbb{E}[z_t u_t] = P\, \mathbb{E}[z_t \varepsilon_t] = \phi\, p_1 .
 # $$
 #
-# This single equation is what makes the proxy approach work. The object we are after, $p_1$, cannot be estimated directly, because the structural shocks $\varepsilon_t$ are never observed; without further information, many different impact matrices $P$ are equally consistent with the same fitted VAR. The moment condition resolves this by tying $p_1$ to a quantity the data can deliver. When we multiply the residuals by the proxy and take expectations, exogeneity removes the contribution of all shocks other than oil supply news, whilst relevance guarantees that the surviving term is non-zero. The sample covariance between the proxy and the six VAR residuals is something we can compute directly once the VAR has been estimated and, therefore, points in the same direction as $p_1$, the vector of impact effects we want. A series of announcement-day price changes, observed entirely outside the VAR, has told us which direction in residual space corresponds to oil supply news.
+# Because $\varepsilon_t$ is unobserved, an infinite family of impact matrices $P$ reproduces the
+# same residual covariance matrix $\Sigma = P P^\top$. Multiplying $u_t$ by $z_t$ and taking
+# expectations resolves that ambiguity for $p_1$: exogeneity eliminates every shock except oil
+# supply news, while relevance keeps the remaining term non-zero. The sample covariance between
+# the external proxy and the six VAR residuals therefore points along $p_1$, identifying the oil
+# supply news direction in residual space.
 #
-# The one thing the covariance cannot reveal is the length of that vector, because the constant of proportionality $\phi$ is unknown. The scale of the shock is therefore a modelling choice rather than an inferrable parameter. Following Känzig, we normalise the shock so that it raises the real oil price by 10% on impact, which makes every panel in the figures below readable as "the response to news that raises the oil price by 10%". With the impact vector pinned down, the fitted VAR traces the responses of all six variables over subsequent months.
+# Because the proportionality constant $\phi$ is unknown, this covariance identifies the
+# direction of $p_1$ without pinning down its length, making the shock's scale a normalisation
+# choice. Following Känzig, we scale the shock to raise the real oil price by 10% on impact.
+# With $p_1$ fixed, the fitted VAR lag coefficients propagate that impact forward month by month
+# to produce **impulse response functions (IRFs)**.
 #
-# It is of note how little has been assumed here. The argument identifies only $p_1$: it imposes no causal ordering among the six variables, as a recursive (Cholesky) identification would, and it places no sign or shape restrictions on any response. That restraint is what gives the results their evidential value. When inventories rise on impact and production falls only with a delay, the model has discovered the timing that distinguishes news from a current shortage, rather than being instructed to produce it.
+# This design identifies only $p_1$: it requires no causal ordering among the six variables,
+# unlike a recursive (Cholesky) factorisation, and imposes no sign or shape restrictions on any
+# response. When inventories rise on impact and production falls only with a delay, the data
+# reveal the timing of supply news without restrictions forcing that pattern.
 
 # %%
 import arviz as az
@@ -94,16 +124,37 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Data: OPEC announcements and monthly macro variables
 #
-# Känzig builds the proxy from 119 OPEC announcements between 1983 and 2017. For each announcement, the change in West Texas Intermediate (WTI) futures settlement prices from the last trading day before the announcement to the announcement day is recorded. Futures prices are used as OPEC production decisions usually take effect with a delay. The event-window design follows the high-frequency identification literature, which measures monetary policy surprises from federal funds futures around Federal Open Market Committee announcements {cite:p}`kuttner2001,gertlerKaradi2015`. If the futures risk premium does not change within the one-day window, the price change measures a revision in the expected future oil price.
+# Känzig constructs the proxy from 119 OPEC announcements across 1983–2017, recording for each
+# the change in West Texas Intermediate (WTI) crude oil futures settlement prices from the prior
+# trading day to the announcement day. Futures contracts capture expectations of future supply
+# because OPEC production decisions typically take effect with a delay. This event-window design
+# adapts high-frequency monetary policy identification, which extracts policy surprises from
+# federal funds futures around Federal Open Market Committee meetings
+# {cite:p}`kuttner2001,gertlerKaradi2015`. Provided the futures risk premium stays constant
+# across the one-day window, the price change reflects a revision in the expected future oil
+# price.
 #
-# The one-day window is a compromise. It gives markets time to interpret an OPEC statement, whose precise release time is often unavailable and whose contents may leak before publication. But a full day also leaves room for unrelated news to move oil prices. The proxy is therefore not automatically valid because it is measured at high frequency and its interpretation still rests on the exogeneity assumption above. Känzig studies this concern with control days, an alternative heteroskedasticity-based estimator, and several other checks; however, this tutorial focusses exclusively on the baseline external-instrument specification.
+# Because exact OPEC release times are often unavailable and contents can leak ahead of
+# publication, a one-day window gives markets time to absorb the statement while still admitting
+# unrelated intraday news. High-frequency measurement therefore reduces contamination without
+# guaranteeing exogeneity. Känzig tests this assumption with control days and a
+# heteroscedasticity-based estimator; here we estimate the baseline external-instrument
+# specification.
 #
-# The files come from Känzig's public replication repository ([dkaenzig/replicationOilSupplyNews](https://github.com/dkaenzig/replicationOilSupplyNews)) and serve two different purposes:
+# Both data files come from Känzig's replication repository
+# ([dkaenzig/replicationOilSupplyNews](https://github.com/dkaenzig/replicationOilSupplyNews)):
 #
-# - **VAR data (monthly, 1974M01-2017M12):** the real oil price, world oil production, world oil inventories, world industrial production, U.S. industrial production, and the U.S. consumer price index (CPI). The series enter as $100 \times \log(\cdot)$, and the oil price is deflated by U.S. CPI.
-# - **Proxy (indexed 1975M01-2017M12):** the first principal component of announcement-day changes in WTI futures prices at maturities from 1 to 12 months. The underlying futures data begin in 1983. Surprises from multiple announcements in the same month are added together; a month without an announcement is recorded as zero, not as missing.
+# - **VAR data (528 monthly observations, `1974M01–2017M12`):** the real oil price, world oil
+#   production, world oil inventories, world industrial production, US industrial production,
+#   and the US consumer price index (CPI). All six series enter as $100 \times \log(\cdot)$,
+#   with the nominal oil price deflated by US CPI. Conditioning on 12 initial lags leaves 516
+#   estimation months (`1975M01–2017M12`).
+# - **Proxy (516 monthly observations, `1975M01–2017M12`):** the first principal component of
+#   announcement-day changes in WTI futures prices across 1- to 12-month maturities. Futures
+#   data begin in 1983. The series sums multiple announcements within a month and records
+#   announcement-free months as 0 rather than missing.
 
-# %% mystnb={"image": {"alt": "Time series of oil futures price surprises around OPEC announcements, 1975-2017: long stretches of zeros punctuated by isolated spikes of either sign."}}
+# %% mystnb={"image": {"alt": "Time series of oil futures price surprises around OPEC announcements, 1975–2017: long stretches of zeros punctuated by isolated spikes of either sign."}}
 data_df = pd.read_csv("data/kaenzig_data.csv", index_col=0, parse_dates=True)
 instrument = pd.read_csv("data/kaenzig_instrument.csv", index_col=0, parse_dates=True)[
     "oil_surprise"
@@ -127,13 +178,25 @@ ax.set_ylabel("Oil price expectation revision [%]")
 plotting.serif_title("Oil futures surprises around OPEC announcements", ax)
 
 # %% [markdown]
-# The series is sparse with long stretches of zeros punctuated by isolated spikes. This is because OPEC does not announce a new production decision every month, and a month without an announcement contributes a zero rather than a missing value. When the proxy is positive, futures prices rose around that month's announcement, which Känzig reads as the market receiving adverse news about future supply: traders marked up the expected oil price because they expected less oil to be available. Negative values imply the inverse i.e., announcements that led the market to expect more future supply than it had previously priced in.
+# The proxy is zero in 399 of the 516 months and non-zero in 117 (62 positive, 55 negative),
+# starting in July 1983. Positive spikes mark announcements that raised futures prices, which
+# Känzig interprets as adverse news about future supply: traders marked up expected prices in
+# anticipation of tighter supply. Negative spikes mark announcements that raised expectations of
+# future supply, pushing futures prices down.
 #
-# It is tempting to treat this series as a direct measurement of the oil supply news shock, but that would ask more of it than it can deliver. The announcement windows miss any supply news that arrives between OPEC meetings e.g., a pipeline outage or a conflict in a producing region, and each one-day window inevitably absorbs some unrelated price movement as measurement noise. The estimator therefore assigns the proxy a more modest role. Rather than entering the model as the shock, it indicates which combination of the VAR residuals co-moves with OPEC news, and the VAR itself supplies the shock series and its propagation.
+# This series is a noisy measure of oil supply news. Announcement windows miss supply news
+# arriving between OPEC meetings, such as pipeline outages or conflicts in producing regions,
+# and each one-day window absorbs unrelated price movements. The estimator therefore uses the
+# proxy solely to identify which linear combination of VAR residuals co-moves with OPEC news;
+# the VAR then extracts the shock series and traces its propagation.
 #
 # ## First recover the published benchmark
 #
-# Before changing the estimator, we reproduce the paper's benchmark in NumPy. `_kaenzig_frequentist.py` follows the same sequence: estimate a 12-lag VAR in levels by ordinary least squares, use the announcement surprise as an instrument for the oil-price residual, and construct confidence bands with a moving-block bootstrap. Matching this result gives the Bayesian comparison a known reference point.
+# We first reproduce Känzig's frequentist benchmark in NumPy as a reference point.
+# `_kaenzig_frequentist.py` estimates a 12-lag VAR in log levels by ordinary least squares
+# (OLS), instruments the oil-price residual with the announcement surprise, and builds
+# confidence bands via a moving-block bootstrap that resamples 24-month blocks of residuals and
+# proxy values to preserve serial correlation.
 
 # %%
 from _kaenzig_frequentist import first_stage_f, proxy_var_kaenzig, var_ols
@@ -156,21 +219,39 @@ print(
 )
 
 # %% [markdown]
-# We are able to reproduce the first-stage F-statistic of 22.67 for the composite proxy and a heteroskedasticity-robust value of 10.55 that Känzig reports. The proxy explains 4.22% of the monthly oil-price residual, which is enough signal to be useful, but not so much that instrument strength can be ignored. The conventional $F>10$ rule is only a screening device, and the robust result sits just above it. An F-statistic also says nothing about exogeneity: a strong instrument can still be invalid.
+# Regressing the OLS oil-price residual on the proxy (the **first stage**) reproduces Känzig's
+# published relevance statistics: $F = 22.67$ under constant error variance and $10.55$ under
+# White's heteroscedasticity-consistent variance estimator (the second value above). The proxy
+# explains 4.22% of the variance in the monthly oil-price residual. The conventional $F > 10$
+# rule is only a rough screen against weak instruments, and White's statistic sits just above
+# it; a high F-statistic also tests relevance alone, leaving exogeneity untested.
 #
 # ## What changes in the Bayesian version
 #
-# The economic design and the dynamic specification stay fixed. We still use the same six variables, 12 monthly lags, a constant, and the same proxy. What changes is how the reduced-form VAR and its uncertainty are estimated.
+# The specification stays fixed: six variables, 12 monthly lags, an intercept, and the same
+# announcement proxy. Only the estimator for the reduced-form VAR and its uncertainty changes.
 #
 # | Step | Känzig's benchmark | Impulso version |
 # |---|---|---|
 # | VAR coefficients | Ordinary least squares | Bayesian posterior with a Minnesota prior |
-# | Identification | One impact vector from the external instrument | The external-instrument impact vector, estimated for every posterior draw |
-# | Uncertainty | Moving-block bootstrap | Posterior credible intervals, conditional on the observed proxy series |
+# | Identification | One impact vector from the external instrument | External-instrument impact vector computed for every posterior draw |
+# | Uncertainty | Moving-block bootstrap confidence bands | Posterior credible intervals, conditional on the observed proxy series |
 #
-# Of these differences, it is the prior that carries economic meaning. The Minnesota prior centres each equation on a univariate random walk, with the first own lag at one and every remaining lag coefficient at zero, and lets the data pull the posterior away only where the evidence warrants. Such shrinkage is consequential in a system of this size as, with six variables and 12 lags, each equation contains 72 lag coefficients. The low-rank mass-matrix setting supplied to the sampler below is different in kind. It helps NUTS negotiate the strong posterior correlations among these coefficients and embodies no additional economic assumption.
+# Among these changes, only the prior introduces economic structure. The **Minnesota prior**
+# centres each equation on a univariate random walk, setting the first own-lag mean to 1 and
+# all remaining lag means to 0, moving away from that centre only where the data warrant. With
+# six variables and 12 lags, each equation contains 72 lag coefficients (432 across the system)
+# estimated from 516 monthly observations, so shrinkage matters. By contrast, the
+# `low_rank_modified_mass_matrix` setting passed to the No-U-Turn Sampler (NUTS) carries no
+# economic assumption; it adapts the sampler's geometry to the strong posterior correlations
+# among those 432 coefficients.
 #
-# By contrast, the proxy's role is unchanged from the frequentist setup whereby it serves identification, not estimation. Although the impact vector is computed separately for each posterior draw, the instrument never enters the likelihood, so the reduced-form posterior is informed by the VAR data alone. Fully Bayesian proxy SVARs, in which the instrument is modelled jointly with the VAR so that it also informs the reduced-form posterior, are developed by {cite:t}`caldaraHerbst2019` and {cite:t}`ariasRubioRamirezWaggoner2021`.
+# As in the frequentist benchmark, the proxy enters only identification. Impulso computes the
+# impact vector separately for each posterior draw, keeping the instrument outside the
+# likelihood so the VAR data alone determine the reduced-form posterior.
+# {cite:t}`caldaraHerbst2019` and {cite:t}`ariasRubioRamirezWaggoner2021` develop fully
+# Bayesian proxy SVARs that model the instrument jointly with the VAR so it also updates the
+# reduced-form posterior.
 
 # %%
 if ci:
@@ -205,11 +286,20 @@ print(
 print(f"divergences: {int(fitted.idata.sample_stats['diverging'].sum())}")
 
 # %% [markdown]
-# The full run reports no divergences, a large minimum bulk effective sample size, and a maximum $\hat R$ of 1.01. Those diagnostics give us a reassuring set of posterior draws for the comparison. For more detail on what each of these diagnostics catches, and on repairing a fit that fails them, see the [Model Checks and Validation tutorial](model-checking.py), which diagnoses and resolves slow mixing in a levels VAR using the same low-rank mass-matrix setting employed above.
+# The full run (2 chains of 1,000 draws after 1,500 warm-up iterations) reports 0 divergences,
+# a large minimum bulk effective sample size (ESS), and a maximum $\hat{R}$ of 1.01, confirming
+# clean chain convergence. See [Model Checks and Validation](model-checking.py) for what each
+# diagnostic catches and how the low-rank mass-matrix setting resolves slow mixing in a levels
+# VAR.
 #
-# Once the VAR has been fitted, identification is one additional step. For each posterior draw, `ProxySVAR` reconstructs the monthly residuals and calculates how they co-move with the announcement surprise. Dates are matched through the two `DatetimeIndex` objects. Months missing from the proxy are dropped, whilst zero-valued months stay in the calculation, because a zero is an observation in its own right: it records that no OPEC announcement occurred.
+# `ProxySVAR` identifies the shock directly from the fitted posterior. For each draw, it
+# reconstructs the monthly residuals, aligns dates via both `DatetimeIndex` objects, and
+# computes their covariance with the announcement surprise. It drops months missing from the
+# proxy index while keeping all 399 zero-valued months, since each zero records a month without
+# an OPEC announcement.
 #
-# We orient the shock so that adverse supply news raises the oil price. Setting `scale=10.0` then applies Känzig's normalisation: the real oil price rises by 10% on impact.
+# Setting `policy_variable="real_oil_price"` and `scale=10.0` orients adverse supply news to
+# raise the real oil price by 10% on impact, matching Känzig's normalisation.
 
 # %%
 scheme = ProxySVAR(
@@ -222,7 +312,10 @@ ivar = fitted.set_identification_strategy(scheme)
 irf = ivar.impulse_response(horizon=50)
 
 # %% [markdown]
-# The structural shock matrix stores a summary of the first-stage diagnostics; however, we can also inspect the full distribution. The instrument is fixed across draws, but the reconstructed oil-price residual changes with the VAR coefficients and so each draw, therefore, implies a different first-stage F-statistic:
+# `ivar.shock_matrix()` stores summary first-stage diagnostics in its attributes, and
+# `scheme.first_stage` returns the full posterior distribution. Because the instrument stays
+# fixed while the reconstructed oil-price residual varies across posterior draws of the VAR
+# coefficients, every draw implies its own first-stage F-statistic:
 
 # %%
 sm = ivar.shock_matrix()
@@ -251,11 +344,24 @@ plotting.serif_title("Posterior of instrument relevance", ax)
 plotting.legend_below(ax, per_row=2)
 
 # %% [markdown]
-# All of the posterior mass lies above the $F=10$ rule of thumb, which is reassuring about relevance but cannot settle the exclusion question. Further, the histogram is not a bootstrap of the announcement series, as the proxy is held fixed throughout, and the spread comes entirely from uncertainty about the fitted VAR. The distribution matters because identification is repeated for every draw. Each draw's impact vector is estimated from its own first stage, and the 10% normalisation divides by that draw's oil-price impact, so draws with a weak first stage push erratic responses into the credible bands. Because little of the mass sits below ten here, the bands in the next section can be read as economic uncertainty rather than as a symptom of weak identification.
+# Every posterior draw lies above $F = 10$, supporting instrument relevance. Because the proxy
+# stays fixed across draws, this spread measures posterior uncertainty in the VAR coefficients
+# alone (it does not resample the announcement series). Checking the full distribution matters
+# because Impulso re-estimates the impact vector on every draw and divides by that draw's
+# oil-price impact to enforce the 10% normalisation; weak first-stage draws would divide by a
+# noisy near-zero denominator and inject extreme outliers into the credible intervals. With all
+# draws clear of $F < 10$, the bands below reflect parameter uncertainty free from
+# weak-instrument distortion.
 #
 # ## What follows adverse oil supply news?
 #
-# The figure overlays two analyses of the same six-variable system. The solid ledger accent shows the Impulso posterior median with 68% and 90% credible intervals. The dashed comparison shows a local reproduction of Känzig's OLS point estimate and moving-block-bootstrap confidence bands, the resampling scheme that {cite:t}`jentschLunsford2019` recommend for proxy SVARs. The paper uses 10,000 bootstrap replications but in this notebook we use 1,000 to keep the compilation manageable. These intervals have different interpretations, so their widths should not be read as a contest between methods. The useful comparison is whether the estimated paths tell a similar economic story.
+# Below, the solid curve and shaded bands plot the Impulso posterior median with 68% and 90%
+# credible intervals; the dashed curve and dotted lines overlay our NumPy reproduction of
+# Känzig's OLS point estimate and moving-block-bootstrap confidence bands, the resampling scheme
+# {cite:t}`jentschLunsford2019` recommend for proxy SVARs (1,000 replications here versus 10,000
+# in the paper). Because Bayesian credible intervals and frequentist bootstrap bands answer
+# different probability questions, the key check is whether both trace the same economic
+# dynamics.
 
 # %% mystnb={"image": {"alt": "Six-panel IRF grid: after adverse oil supply news, inventories build while production and output fall only later; Bayesian and OLS paths agree."}}
 irf_draws = irf.idata.posterior_predictive["irf"].sel(shock="oil_supply_news")
@@ -305,19 +411,53 @@ fig.suptitle(
 )
 
 # %% [markdown]
-# The first three panels depict the central economic result that oil prices rises by construction. However, oil production changes little on impact and declines only later, whilst inventories begin to rise immediately. That is the timing predicted by news of a future shortfall whereby firms store oil before supply tightens. An unexpected shortfall today would instead force production down and inventories to be used. Because the model imposes none of these signs, the pattern is evidence in favour of the interpretation rather than a restatement of the identifying assumptions.
+# The top row shows the central oil-market result. The real oil price rises 10% on impact by
+# construction, yet world oil production barely moves initially and declines only later, while
+# world oil inventories rise immediately. That timing matches news of a future shortfall as
+# firms accumulate stocks before supply tightens; an unexpected shortfall today would cut
+# production immediately and draw down inventories. Because identification imposes no sign
+# restrictions on production or inventories, the data themselves confirm the supply-news
+# interpretation.
 #
-# The news also propagates beyond the oil market. World industrial production is nearly unchanged during the first year and then falls. U.S. industrial production declines sooner and more sharply, whilst the U.S. price level rises. In Känzig's estimates, a shock that raises the oil price by 10% eventually lowers world oil production by about 0.7%, raises inventories by 1.2%, lowers world and U.S. industrial production by 0.6% and 1%, and raises U.S. CPI by about 0.4%. The Impulso medians closely reproduce those magnitudes and dynamics.
+# The shock propagates beyond the oil market. World industrial production stays nearly flat
+# through the first 12 months before falling; US industrial production declines sooner and more
+# sharply, while US CPI rises. In Känzig's estimates, a shock raising the real oil price by 10%
+# lowers world oil production by about 0.7%, raises inventories by 1.2%, lowers world and US
+# industrial production by 0.6% and 1%, and raises US CPI by about 0.4%. The Impulso medians
+# closely reproduce those magnitudes and dynamics.
 #
-# The two sets of bands also differ in width, and the difference changes with the horizon. Over the first year or two the Impulso credible intervals are markedly tighter than the bootstrap bands, but they widen steadily thereafter, and by month 50 the two are of comparable width, with the Impulso bands, if anything, the wider for world oil production. Both patterns follow from how each method handles parameter uncertainty. Each bootstrap replicate re-estimates the unregularised OLS system and the first-stage regression on resampled data, so noise in the 72 lag coefficients of every equation, and in the instrument's co-movement with the residuals, enters the comparison bands from the first month. Impulso instead conditions on the observed proxy and shrinks the lag coefficients towards a random walk, so its short-horizon responses are tightly determined, and in the oil-price panel the impact is fixed at exactly 10% in every draw by the normalisation.
+# Band widths diverge by horizon. Over the first 12 to 24 months, the Impulso credible
+# intervals are tighter than the bootstrap bands; they widen steadily thereafter and reach
+# comparable width by month 50, exceeding the bootstrap bands for world oil production. Each
+# bootstrap replicate re-estimates the unregularised OLS system (72 lag coefficients per
+# equation) and the first-stage regression on resampled data, introducing estimation and
+# instrument noise from month 0. Impulso instead conditions on the observed proxy and shrinks
+# lag coefficients towards a random walk, yielding tighter short-horizon estimates; in the
+# oil-price panel, the normalisation fixes month 0 across every draw.
 #
-# The clearest difference appears in U.S. CPI after about 30 months, where Impulso's posterior median decays more slowly than Känzig's point estimate, though the published path remains inside the 90% credible interval. Random-walk shrinkage of the persistent CPI series is a plausible explanation, but establishing it would require a prior-sensitivity exercise, and {cite:t}`giannoneLenzaPrimiceri2015` show how the tightness of such priors can itself be inferred from the data. The comparison here also covers only the paper's baseline external-instrument design. Känzig's checks for event-window noise and alternative specifications remain important evidence for the economic interpretation.
+# The clearest gap appears in US CPI after about 30 months, where Impulso's posterior median
+# decays more slowly than Känzig's point estimate, though Känzig's path stays inside the 90%
+# credible interval. Random-walk shrinkage on the persistent CPI series is a plausible cause,
+# though confirming it requires a prior-sensitivity check; {cite:t}`giannoneLenzaPrimiceri2015`
+# show how to infer Minnesota prior tightness from the data.
 #
 # ## Extension: allow the shock scale to change over time
 #
-# Känzig's benchmark uses one residual covariance matrix, $\Sigma$, for the full sample. The next analysis is an extension rather than part of the replication, as Impulso can replace that constant matrix with a sequence, $\Sigma_t$, thus allowing the model to represent calm and volatile periods differently {cite:p}`cogleySargent2005,primiceri2005`. The proxy continues to determine which residual direction represents oil supply news, whilst the time-varying covariance determines how large a one-standard-deviation shock is in each month. For the volatility model itself, from the univariate case through to the multivariate `volatility="sv"` form used below, see the [Stochastic Volatility tutorial](stochastic-volatility.py), which also documents the `at=` interface for extracting per-period results.
+# Känzig's benchmark assumes a constant residual covariance matrix $\Sigma$ across all 516
+# months (homoscedasticity). Going beyond the paper, Impulso can replace $\Sigma$ with a
+# time-varying sequence $\Sigma_t$ via **stochastic volatility**, letting shock variance expand
+# in turbulent markets and contract in calm ones {cite:p}`cogleySargent2005,primiceri2005`. The
+# proxy still fixes the residual direction of oil supply news, while $\Sigma_t$ determines how
+# large a one-standard-deviation shock is in each month. See the
+# [Stochastic Volatility tutorial](stochastic-volatility.py) for details of `volatility="sv"`
+# and the `at=` interface used below.
 #
-# To keep the notebook practical to render, we fit this stochastic-volatility model to four variables: the real oil price, world oil production, U.S. industrial production, and U.S. CPI. The same API accepts the six-variable system, but that model contains more than 3,000 latent volatility states. Because the system is smaller, the results below demonstrate the extension and should not be treated as a direct robustness check of the six-variable benchmark.
+# To keep runtime manageable, we fit this stochastic-volatility model to four variables: the
+# real oil price, world oil production, US industrial production, and US CPI. The same API
+# accepts all six variables, raising latent log-volatility states from 2,064 ($4 \times 516$
+# months) to 3,096 ($6 \times 516$). Because this specification omits inventories and world
+# industrial production, treat this four-variable fit as an API demonstration, separate from
+# the six-variable benchmark.
 
 # %%
 core = ["real_oil_price", "world_oil_production", "us_ip", "us_cpi"]
@@ -359,9 +499,18 @@ print(
 )
 
 # %% [markdown]
-# The diagnostics of the stochastic-volatility fit are less clean than the baseline; however, they are adequate for demonstrating how the interfaces compose, but not for a final empirical analysis. A substantive application should run longer and resolve the divergences before interpreting the time-varying scale.
+# This shorter stochastic-volatility run (2 chains of 500 draws after 1,000 warm-up iterations)
+# produces noisier diagnostics than the constant-variance baseline: adequate for demonstrating
+# how the interfaces compose, though an empirical study should run longer chains and resolve
+# divergences before interpreting the time-varying scale.
 #
-# With time-varying volatility, `shock_matrix(at="all")` returns an impact matrix for every month rather than a single one. The entry worth plotting is the one that links the oil supply news shock to the real oil price. For each month $t$, it answers a concrete question: _"had a typical oil supply news shock arrived that month, one standard deviation in size under $\Sigma_t$, by how many percent would the real oil price have moved on impact?"_. The direction of the shock in residual space is pinned down by the proxy and never changes. What changes is the amount of residual variation along that direction, which $\Sigma_t$ lets expand in turbulent periods and contract in calm ones. Keeping the 10% normalisation would erase exactly this variation by forcing the answer to be 10 in every month, so we set `scale=None` and let the model report the shock's natural size. In the figure below, the line is the posterior median of that month-by-month impact and the band is a 68% credible interval.
+# Under stochastic volatility, `shock_matrix(at="all")` returns an impact matrix for every
+# month. We extract the entry linking the oil supply news shock to the real oil price: in month
+# $t$, it gives the percentage impact of a one-standard-deviation supply news shock under
+# $\Sigma_t$. While the proxy holds the shock's direction in residual space fixed, $\Sigma_t$
+# scales variation along that direction over time. Leaving `scale=None` (the default) preserves
+# that time variation instead of pinning every month to 10%. The figure plots the posterior
+# median alongside its 68% credible interval.
 
 # %% mystnb={"image": {"alt": "Posterior median and 68% band of the monthly oil-price impact of a one-standard-deviation supply news shock, peaking in turbulent episodes like 1986 and 2008."}}
 scheme_sd = ProxySVAR(
@@ -412,22 +561,50 @@ if not ci:
         fig.savefig("../stylesheets/proxy-svar-card.png", dpi=240)
 
 # %% [markdown]
-# The scale moves several-fold over the sample, and its peaks sit on familiar episodes of oil-market turbulence, including the 1979-80 oil crisis, the 1986 price collapse, the Gulf War, and the 2008-09 financial crisis. At the 1986 and 1990-91 peaks a typical shock moved the oil price by around 11% on impact, whereas through the calm mid-1990s the same one-standard-deviation event was worth closer to 5%. The 2008-09 peak, the largest in the sample, is also a helpful guide to what the path measures. That episode is usually attributed to collapsing demand, so the plot is tracking the changing scale of the residuals rather than dating occasions of oil supply news, and it is not a historical decomposition. A constant-$\Sigma$ model would compress this whole path into one average scale.
+# The shock scale more than doubles between calm and turbulent regimes, peaking during four
+# episodes of oil-market stress: the 1979–80 oil crisis, the 1986 price collapse, the 1990–91
+# Gulf War, and the 2008–09 financial crisis. At the 1986 and 1990–91 peaks, a
+# one-standard-deviation shock moved the real oil price by around 11% on impact, versus closer
+# to 5% during the calm mid-1990s. The sample's highest peak arrives in 2008–09, an episode
+# driven primarily by collapsing global demand. That peak clarifies what this curve measures: it
+# tracks time-varying residual volatility along the supply-news direction, whereas attributing
+# individual episodes to supply shocks requires a historical decomposition. A
+# constant-$\Sigma$ model compresses this entire trajectory into one sample-wide average.
 #
 # ## The boundary of the identification
 #
-# The proxy identifies one column of the impact matrix. Some downstream calculations need a square, invertible matrix, so Impulso fills in the other columns with an orthogonal completion and labels them `unidentified_*`. These columns are computational placeholders, in the sense that rotating them would change neither the identified oil supply news shock nor the reduced-form covariance.
+# The proxy identifies only one column of the $6 \times 6$ impact matrix. Because downstream
+# methods such as `fevd()` and `historical_decomposition()` require a square, invertible
+# matrix, Impulso fills the remaining five columns by orthogonal completion and labels them
+# `unidentified_*`. These columns act solely as computational placeholders: any orthogonal
+# rotation among them leaves both the identified oil supply news shock and the reduced-form
+# covariance $\Sigma$ unchanged.
 #
-# The result methods preserve that distinction:
+# The result methods preserve that boundary:
 #
-# - `fevd()` asks how much forecast-error variance each shock explains. It reports the share attributable to oil supply news but returns NaN for each `unidentified_*` share, because those individual shares change under an arbitrary rotation. FEVD also requires one-standard-deviation shocks, so use `scale=None` rather than the 10% normalisation.
-# - `historical_decomposition()` attributes the deviation of the observed path from its deterministic baseline to shocks over time. It combines the unidentified columns into `unidentified_remainder`: their separate paths are arbitrary, but their sum is the part not attributed to oil supply news.
-# - `ProxySVAR` emits a warning when the posterior-median first-stage F-statistic is below 10. The warning flags weak relevance; it cannot diagnose a violation of exogeneity.
+# - **`fevd()` (forecast error variance decomposition):** measures the share of unpredictable
+#   forecast variance explained by each shock. It reports the oil supply news share and returns
+#   `NaN` for each `unidentified_*` column, since arbitrary rotations change individual
+#   unidentified shares. Variance decompositions require unit-variance shocks, so keep
+#   `scale=None`.
+# - **`historical_decomposition()`:** attributes each series' deviation from its deterministic
+#   baseline to cumulative shock contributions over time. Impulso sums the five unidentified
+#   columns into a single `unidentified_remainder` series: individual unidentified paths depend
+#   on the arbitrary completion, whereas their sum is invariant.
+# - **`ProxySVAR` relevance warning:** warns when the posterior-median first-stage F-statistic
+#   falls below 10. This check flags weak relevance and leaves exogeneity untested.
 #
 # ## Reproducing this notebook
 #
-# The data CSVs ship with the documentation. To rebuild them from the original files, clone [dkaenzig/replicationOilSupplyNews](https://github.com/dkaenzig/replicationOilSupplyNews) and follow `mainAnalysisOilSupplyNews.m`: transform the variables to $100 \times \log(\cdot)$, deflate the oil price by CPI, and use column 15 for the principal-component futures surprise. A full render fits two MCMC models and takes about fifteen minutes on a laptop.
+# Both CSV files (`data/kaenzig_data.csv` and `data/kaenzig_instrument.csv`) ship with the
+# documentation. To rebuild them from the original source, clone
+# [dkaenzig/replicationOilSupplyNews](https://github.com/dkaenzig/replicationOilSupplyNews) and
+# follow `mainAnalysisOilSupplyNews.m`: transform all six series to $100 \times \log(\cdot)$,
+# deflate the oil price by US CPI, and take column 15 for the principal-component futures
+# surprise. A full render fits both MCMC models and takes about 15 minutes on a laptop (setting
+# `IMPULSO_DOCS_CI=1` shrinks both sampler runs for fast smoke builds).
 #
 # ## References
 #
-# The works cited above are collected on the [project bibliography](../references.md) page.
+# Full bibliographic details for cited works appear on the
+# [project bibliography](../references.md) page.
