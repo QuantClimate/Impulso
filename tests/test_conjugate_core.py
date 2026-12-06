@@ -12,7 +12,7 @@ Three hard gates from the build contract:
 import numpy as np
 import pytest
 from pydantic import ValidationError
-from scipy.special import multigammaln  # ty: ignore[unresolved-import]
+from scipy.special import multigammaln  # ty: ignore[missing-module-member]
 from scipy.stats import multivariate_t as mvt
 
 from impulso._conjugate import (
