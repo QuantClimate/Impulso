@@ -67,27 +67,59 @@
     --crimson-surface: #35201b80;
 }
 
-/* MyST-NB writes every cell surface as `var(--light, X) var(--dark, Y)`
-   space-toggles and expects the host theme to define the toggles; shibuya
-   never does, so notebook cells kept their light backgrounds under dark
-   pygments text in dark mode. Flipping the toggles here activates mystnb's
-   own dark palette (stdout, stderr, tracebacks), while cell inputs borrow
-   the theme's code-fence ground and border so they match plain code blocks
-   instead of mystnb's brighter dark grays. */
-.dark,
-.dark-theme {
-    --light: ;
-    --dark: initial;
-    --mystnb-source-bg-color: var(--code-block-background);
-    --mystnb-source-border-color: var(--sy-c-border);
+/* -- Notebook cells follow the site's colour mode ----------------------------
+ *
+ * MyST-NB's stylesheet switches its whole palette on two marker custom
+ * properties, `--light` and `--dark`, which it sets from `prefers-color-scheme`
+ * or from a `[data-theme]` attribute on <html>/<body> (Furo's and PyData's
+ * convention). shibuya uses neither: it toggles `html.light` / `html.dark`.
+ *
+ * The two therefore disagreed whenever the site's mode differed from the OS
+ * preference -- which is the default path, since `color_mode = "auto"` starts
+ * from the OS but the reader's toggle is remembered in localStorage. A reader on
+ * a light OS viewing the site in dark mode got MyST-NB's *light* cell background
+ * (#f7f7f7) underneath Pygments' *dark* token colours (#e6edf3 text), because
+ * shibuya's Pygments stylesheet does key on `html.dark`. Near-white on
+ * near-white: the unreadable code blocks.
+ *
+ * Driving MyST-NB's two markers from shibuya's classes reconnects the whole
+ * MyST-NB palette to the site's colour mode. Specificity 0,1,1 outranks the
+ * `:root` (0,1,0) that MyST-NB sets inside its media queries.
+ *
+ * The empty values are load-bearing and not typos: `var(--light, X)` substitutes
+ * nothing when `--light` is the empty value, and falls back to `X` when it is
+ * `initial`. That is the switch MyST-NB is built on. */
+html.light {
+    --light: initial;
+    --dark: ;
 }
 
-/* mystnb marks executable cells with a hardcoded green left margin. Re-tone
-   it to the accent scale's wash step: the marker keeps distinguishing
-   executed cells from plain fences, but in a quiet oxblood that tracks
-   light/dark through the scale above. */
+html.dark {
+    --light: ;
+    --dark: initial;
+}
+
+/* With the switch reconnected MyST-NB's own greys are legible but they are not
+ * shibuya's, so a notebook input cell still read as a foreign panel. Point its
+ * surfaces at the theme's own tokens instead; each of those already resolves per
+ * colour mode, so this needs no light/dark branching of its own. */
 :root {
-    --mystnb-source-margin-color: var(--accent-a6);
+    /* Transparent, not a colour: shibuya already paints `.highlight pre` with
+       `--code-block-background`, and that <pre> fills the input cell. Giving the
+       cell its own tint as well would stack two translucent accent layers and
+       make notebook code read heavier than the same code in prose. */
+    --mystnb-source-bg-color: transparent;
+    --mystnb-source-border-color: var(--sy-c-border);
+    /* MyST-NB's default for the thick left rule is the literal keyword `green`. */
+    --mystnb-source-margin-color: var(--accent-9);
+    --mystnb-stdout-bg-color: var(--sy-c-surface);
+    --mystnb-stdout-border-color: var(--sy-c-border);
+    --mystnb-traceback-bg-color: var(--red-a2);
+    --mystnb-traceback-border-color: var(--red-a6);
+    --mystnb-stderr-bg-color: var(--red-a2);
+    --mystnb-stderr-border-color: var(--red-a6);
+    --mystnb-scrollbar-thumb-color: var(--gray-a6);
+    --mystnb-scrollbar-thumb-hover-color: var(--gray-a8);
 }
 
 /* mystnb gives HTML outputs (pandas DataFrames) no scroll container, so
