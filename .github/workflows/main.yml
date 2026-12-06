@@ -228,9 +228,9 @@ jobs:
           path: |
             docs/_build/.jupyter_cache
             docs/_build/.jupyter_cache_ci
-          key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: jupyter-cache-arviz1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            jupyter-cache-
+            jupyter-cache-arviz1-
 
       - name: Build documentation
         run: |

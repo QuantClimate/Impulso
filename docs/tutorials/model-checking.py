@@ -393,10 +393,10 @@ print(
 # In the full render every flag clears: no divergences, $\widehat{R} = 1.00$ throughout, and
 # a minimum bulk ESS in the thousands. A rank plot — {cite:t}`vehtari2021`'s preferred
 # convergence visual — confirms it on the previously worst coefficient. When chains mix, each
-# chain's draws are spread uniformly across the pooled ranking, so all histograms should look
-# flat:
+# chain's draws are spread uniformly across the pooled ranking, so each chain's Δ-ECDF line
+# (its rank ECDF minus the uniform CDF) should stay near zero, inside the shaded band:
 
-# %% mystnb={"image": {"alt": "Rank plots for the previously worst coefficients: near-uniform histograms across chains confirm the low-rank mass matrix fixed the mixing."}}
+# %% mystnb={"image": {"alt": "Rank Δ-ECDF plots for the previously worst coefficients: every chain's line stays near zero inside the shaded confidence band, confirming the low-rank mass matrix fixed the mixing."}}
 az.plot_rank(
     fitted.idata,
     var_names=["B"],

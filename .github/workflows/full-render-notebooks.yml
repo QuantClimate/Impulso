@@ -37,9 +37,9 @@ jobs:
           path: |
             docs/_build/.jupyter_cache
             docs/_build/.jupyter_cache_ci
-          key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: jupyter-cache-arviz1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            jupyter-cache-
+            jupyter-cache-arviz1-
 
       - name: Full render (real MCMC, warnings as errors)
         run: uv run sphinx-build -W --keep-going -b html -d docs/_build/doctrees docs docs/_build/html
