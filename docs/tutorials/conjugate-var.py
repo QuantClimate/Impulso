@@ -227,8 +227,8 @@ def irf_band(irf_result, shock, response, prob=0.9):
     """Return (horizons, median, hdi_low, hdi_high) for one shock→response pair."""
     draws = irf_result.idata.posterior_predictive["irf"].sel(shock=shock, response=response)
     median = draws.median(dim=("chain", "draw")).values
-    hdi = az.hdi(draws, hdi_prob=prob)["irf"]
-    return np.arange(median.shape[0]), median, hdi.sel(hdi="lower").values, hdi.sel(hdi="higher").values
+    hdi = az.hdi(draws, prob=prob, dim=["chain", "draw"])
+    return np.arange(median.shape[0]), median, hdi.sel(ci_bound="lower").values, hdi.sel(ci_bound="upper").values
 
 
 # %% mystnb={"figure": {"caption": "Conjugate vs NUTS impulse responses at the same tightness. Medians (lines) and 90% bands (shaded).", "name": "irf-overlay"}, "image": {"alt": "Two IRF panels overlaying conjugate and NUTS estimators: medians track closely and 90% bands overlap for radiation-to-temperature and temperature-to-wind."}} tags=["remove-input"]

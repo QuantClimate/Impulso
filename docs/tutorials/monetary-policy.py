@@ -231,14 +231,13 @@ for i, resp in enumerate(response_vars):
             .median(dim=("chain", "draw"))
             .values
         )
-        hdi_ds = az.hdi(irf_data.sel(response=resp, shock="rate"), hdi_prob=0.68)
-        hdi_vals = hdi_ds["irf"]
+        hdi_vals = az.hdi(irf_data.sel(response=resp, shock="rate"), prob=0.68, dim=["chain", "draw"])
 
         ax.plot(horizons, med_vals, color=colour, label=label, linewidth=1.5)
         ax.fill_between(
             horizons,
-            hdi_vals.sel(hdi="lower").values,
-            hdi_vals.sel(hdi="higher").values,
+            hdi_vals.sel(ci_bound="lower").values,
+            hdi_vals.sel(ci_bound="upper").values,
             alpha=0.15,
             color=colour,
         )
@@ -313,21 +312,21 @@ fig, axes = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
 for i, resp in enumerate(response_vars):
     ax = axes[i]
     med_vals = irf_sr_data.sel(response=resp, shock=sr_shock_name).median(dim=("chain", "draw")).values
-    hdi_68 = az.hdi(irf_sr_data.sel(response=resp, shock=sr_shock_name), hdi_prob=0.68)["irf"]
-    hdi_90 = az.hdi(irf_sr_data.sel(response=resp, shock=sr_shock_name), hdi_prob=0.90)["irf"]
+    hdi_68 = az.hdi(irf_sr_data.sel(response=resp, shock=sr_shock_name), prob=0.68, dim=["chain", "draw"])
+    hdi_90 = az.hdi(irf_sr_data.sel(response=resp, shock=sr_shock_name), prob=0.90, dim=["chain", "draw"])
 
     ax.fill_between(
         horizons,
-        hdi_90.sel(hdi="lower").values,
-        hdi_90.sel(hdi="higher").values,
+        hdi_90.sel(ci_bound="lower").values,
+        hdi_90.sel(ci_bound="upper").values,
         alpha=0.1,
         color="C0",
         label="90% HDI" if i == 0 else None,
     )
     ax.fill_between(
         horizons,
-        hdi_68.sel(hdi="lower").values,
-        hdi_68.sel(hdi="higher").values,
+        hdi_68.sel(ci_bound="lower").values,
+        hdi_68.sel(ci_bound="upper").values,
         alpha=0.2,
         color="C0",
         label="68% HDI" if i == 0 else None,
@@ -429,24 +428,20 @@ for i, resp in enumerate(response_vars):
         .median(dim=("chain", "draw"))
         .values
     )
-    chol_hdi_68 = az.hdi(irf_chol_data.sel(response=resp, shock="rate"), hdi_prob=0.68)[
-        "irf"
-    ]
-    chol_hdi_90 = az.hdi(irf_chol_data.sel(response=resp, shock="rate"), hdi_prob=0.90)[
-        "irf"
-    ]
+    chol_hdi_68 = az.hdi(irf_chol_data.sel(response=resp, shock="rate"), prob=0.68, dim=["chain", "draw"])
+    chol_hdi_90 = az.hdi(irf_chol_data.sel(response=resp, shock="rate"), prob=0.90, dim=["chain", "draw"])
 
     ax.fill_between(
         horizons,
-        chol_hdi_90.sel(hdi="lower").values,
-        chol_hdi_90.sel(hdi="higher").values,
+        chol_hdi_90.sel(ci_bound="lower").values,
+        chol_hdi_90.sel(ci_bound="upper").values,
         alpha=0.08,
         color="C0",
     )
     ax.fill_between(
         horizons,
-        chol_hdi_68.sel(hdi="lower").values,
-        chol_hdi_68.sel(hdi="higher").values,
+        chol_hdi_68.sel(ci_bound="lower").values,
+        chol_hdi_68.sel(ci_bound="upper").values,
         alpha=0.2,
         color="C0",
     )
@@ -459,23 +454,23 @@ for i, resp in enumerate(response_vars):
         .values
     )
     sr_hdi_68 = az.hdi(
-        irf_sr_data.sel(response=resp, shock="monetary_policy"), hdi_prob=0.68
-    )["irf"]
+        irf_sr_data.sel(response=resp, shock="monetary_policy"), prob=0.68, dim=["chain", "draw"]
+    )
     sr_hdi_90 = az.hdi(
-        irf_sr_data.sel(response=resp, shock="monetary_policy"), hdi_prob=0.90
-    )["irf"]
+        irf_sr_data.sel(response=resp, shock="monetary_policy"), prob=0.90, dim=["chain", "draw"]
+    )
 
     ax.fill_between(
         horizons,
-        sr_hdi_90.sel(hdi="lower").values,
-        sr_hdi_90.sel(hdi="higher").values,
+        sr_hdi_90.sel(ci_bound="lower").values,
+        sr_hdi_90.sel(ci_bound="upper").values,
         alpha=0.08,
         color="C3",
     )
     ax.fill_between(
         horizons,
-        sr_hdi_68.sel(hdi="lower").values,
-        sr_hdi_68.sel(hdi="higher").values,
+        sr_hdi_68.sel(ci_bound="lower").values,
+        sr_hdi_68.sel(ci_bound="upper").values,
         alpha=0.2,
         color="C3",
     )
@@ -500,13 +495,13 @@ axes[-1].set_xlabel("Months")
 
 band_rows = []
 for horizon_month in [12, 24, 48]:
-    chol_hdi = az.hdi(irf_chol_data.sel(response="output", shock="rate"), hdi_prob=0.68)["irf"]
+    chol_hdi = az.hdi(irf_chol_data.sel(response="output", shock="rate"), prob=0.68, dim=["chain", "draw"])
     chol_width = float(
-        chol_hdi.sel(hdi="higher").values[horizon_month] - chol_hdi.sel(hdi="lower").values[horizon_month]
+        chol_hdi.sel(ci_bound="upper").values[horizon_month] - chol_hdi.sel(ci_bound="lower").values[horizon_month]
     )
 
-    sr_hdi = az.hdi(irf_sr_data.sel(response="output", shock="monetary_policy"), hdi_prob=0.68)["irf"]
-    sr_width = float(sr_hdi.sel(hdi="higher").values[horizon_month] - sr_hdi.sel(hdi="lower").values[horizon_month])
+    sr_hdi = az.hdi(irf_sr_data.sel(response="output", shock="monetary_policy"), prob=0.68, dim=["chain", "draw"])
+    sr_width = float(sr_hdi.sel(ci_bound="upper").values[horizon_month] - sr_hdi.sel(ci_bound="lower").values[horizon_month])
 
     band_rows.append({
         "Horizon (months)": horizon_month,

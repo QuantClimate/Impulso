@@ -147,10 +147,10 @@ fitted
 # %% [markdown]
 # ## Inspect the posterior
 #
-# The fitted model stores the full posterior in ArviZ `InferenceData` format.
-# `az.summary()` shows posterior means, standard deviations, and highest density
-# intervals for each parameter. We can check whether the posterior recovers the true
-# DGP coefficients.
+# The fitted model stores the full posterior in an InferenceData-schema container (an
+# `xarray.DataTree`). `az.summary()` shows posterior means, standard deviations, and 89%
+# equal-tailed credible intervals for each parameter. We can check whether the posterior
+# recovers the true DGP coefficients.
 
 # %%
 az.summary(fitted.idata, var_names=["B", "intercept"])
@@ -158,7 +158,7 @@ az.summary(fitted.idata, var_names=["B", "intercept"])
 # %% [markdown]
 # The posterior means for the `B` coefficients should be close to the true values in
 # `A_true`. For example, the GDP-on-GDP-lag coefficient should be near 0.6 and the
-# GDP-on-rate-lag coefficient near -0.1. The 94% HDIs give you a credible range -- if
+# GDP-on-rate-lag coefficient near -0.1. The 89% intervals give you a credible range -- if
 # they contain the true value, the model is well calibrated. The intercepts should be
 # near zero since the DGP has no intercept.
 #
