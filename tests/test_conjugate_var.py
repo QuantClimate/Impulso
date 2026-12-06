@@ -182,7 +182,7 @@ def test_niw_prior_round_trips_through_model_dump(prior):
 
 
 # Four growth rates centred on white noise, three persistent series on a random walk.
-_GROWTH_RATE_MEANS = (0, 0, 0, 0, 1, 1, 1)
+_OWN_LAG_MEANS = (0, 0, 0, 0, 1, 1, 1)
 
 
 def _seven_variable_data(n_obs: int, seed: int) -> VARData:
@@ -198,12 +198,12 @@ def _seven_variable_data(n_obs: int, seed: int) -> VARData:
 @pytest.mark.parametrize(
     ("prior", "volatility"),
     [
-        (NIWPrior(tightness=1e-4, own_lag_mean=_GROWTH_RATE_MEANS), None),
+        (NIWPrior(tightness=1e-4, own_lag_mean=_OWN_LAG_MEANS), None),
         (
-            NIWPrior(select=True, tightness=1e-4, lambda_mode=1e-4, lambda_sd=1e-6, own_lag_mean=_GROWTH_RATE_MEANS),
+            NIWPrior(select=True, tightness=1e-4, lambda_mode=1e-4, lambda_sd=1e-6, own_lag_mean=_OWN_LAG_MEANS),
             None,
         ),
-        (NIWPrior(tightness=1e-4, own_lag_mean=_GROWTH_RATE_MEANS), PandemicBreak(start=55)),
+        (NIWPrior(tightness=1e-4, own_lag_mean=_OWN_LAG_MEANS), PandemicBreak(start=55)),
     ],
     ids=["fixed_tightness", "selected_tightness", "pandemic_break"],
 )
@@ -218,7 +218,7 @@ def test_own_lag_mean_centres_the_posterior_on_every_path(prior, volatility):
 
     b_mean = model.fit(data).idata.posterior["B"].values.mean(axis=(0, 1))  # (n_vars, n_vars)
 
-    np.testing.assert_allclose(np.diag(b_mean), _GROWTH_RATE_MEANS, rtol=0, atol=1e-2)
+    np.testing.assert_allclose(np.diag(b_mean), _OWN_LAG_MEANS, rtol=0, atol=1e-2)
     np.testing.assert_allclose(b_mean - np.diag(np.diag(b_mean)), 0.0, rtol=0, atol=1e-2)
 
 

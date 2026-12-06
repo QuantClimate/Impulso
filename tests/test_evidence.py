@@ -155,42 +155,49 @@ class TestEvidenceValue:
         assert fitted.evidence is not None
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, abs=1e-8)
 
-    def test_fixed_prior_matches_matrix_t_reference(self):
+    @pytest.mark.parametrize(
+        ("own_lag_mean", "n_sum_of_coefficients_rows"),
+        [(1.0, 2), ((0.0, 1.0), 1)],
+        ids=["random_walk", "own_lag_mean"],
+    )
+    def test_fixed_prior_matches_matrix_t_reference(self, own_lag_mean, n_sum_of_coefficients_rows):
         data = _var_data(seed=5)
-        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0)
+        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0, own_lag_mean=own_lag_mean)
         fitted = ConjugateVAR(lags=2, prior=prior, draws=4, tune=0, seed=1).fit(data)
 
         response, regressors = _design(data.endog, 2)
         yd, xd = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
         # GLP (2015): the sum-of-coefficients rows are appended to the data and their own
-        # ML divided out; the first k + n dummy rows are the plain Minnesota block.
+        # ML divided out; the first k + n dummy rows are the plain Minnesota block. A
+        # variable with own-lag mean 0 has no sum-of-coefficients row.
         n_plain = xd.shape[1] + data.endog.shape[1]
         yb, xb, ye, xe = yd[:n_plain], xd[:n_plain], yd[n_plain:], xd[n_plain:]
+        assert ye.shape[0] == n_sum_of_coefficients_rows
         expected = _matrix_t_logml(np.vstack([response, ye]), np.vstack([regressors, xe]), yb, xb) - _matrix_t_logml(
             ye, xe, yb, xb
         )
         assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
 
-    def test_own_lag_mean_with_sum_of_coefficients_matches_matrix_t_reference(self):
-        """A mean-0 variable has no sum-of-coefficients row, and the evidence counts only the rows kept."""
-        data = _var_data(seed=5)
-        prior = NIWPrior(tightness=0.3, sum_of_coefficients=1.0, own_lag_mean=(0.0, 1.0))
-        fitted = ConjugateVAR(lags=2, prior=prior, draws=4, tune=0, seed=1).fit(data)
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"prior": {"tightness": 0.3, "sum_of_coefficients": 1.0}},
+            {"prior": {"select": True}},
+            {"prior": {"tightness": 0.2}, "volatility": PandemicBreak(start=8)},
+        ],
+        ids=["fixed_tightness", "selected_tightness", "pandemic_break"],
+    )
+    def test_own_lag_mean_changes_the_evidence(self, spec):
+        """The reported evidence depends on the own-lag mean on every path, not only on the reference's."""
+        data = _var_data(seed=11, t_full=26)
+        volatility = spec.get("volatility")
 
-        response, regressors = _design(data.endog, 2)
-        yd, xd = prior.build_dummies(data.endog, 2, ar1_residual_sd(data.endog), tightness=prior.tightness)
-        n_plain = xd.shape[1] + data.endog.shape[1]
-        yb, xb, ye, xe = yd[:n_plain], xd[:n_plain], yd[n_plain:], xd[n_plain:]
-        assert ye.shape[0] == 1  # only the second variable (mean 1) keeps its row
-        expected = _matrix_t_logml(np.vstack([response, ye]), np.vstack([regressors, xe]), yb, xb) - _matrix_t_logml(
-            ye, xe, yb, xb
-        )
-        assert fitted.evidence.log_marginal_likelihood == pytest.approx(expected, rel=1e-8)
+        def evidence(**own_lag_mean):
+            prior = NIWPrior(**spec["prior"], **own_lag_mean)
+            fitted = ConjugateVAR(lags=1, prior=prior, volatility=volatility, draws=4, tune=0, seed=0).fit(data)
+            return fitted.evidence.log_marginal_likelihood
 
-        # The mean reaches the evidence: the random-walk prior gives a different value.
-        random_walk = NIWPrior(tightness=0.3, sum_of_coefficients=1.0)
-        default = ConjugateVAR(lags=2, prior=random_walk, draws=4, tune=0, seed=1).fit(data)
-        assert abs(default.evidence.log_marginal_likelihood - fitted.evidence.log_marginal_likelihood) > 1e-4
+        assert abs(evidence(own_lag_mean=(0.0, 1.0)) - evidence()) > 1e-4
 
     @pytest.mark.parametrize("own_lag_mean", [1.0, (0.0, 1.0)], ids=["random_walk", "own_lag_mean"])
     def test_selected_prior_evidence_is_evaluated_at_the_selected_lambda(self, own_lag_mean):

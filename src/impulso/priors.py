@@ -11,7 +11,17 @@ from impulso._conjugate import ar1_residual_sd, minnesota_dummies
 
 
 def _require_finite_own_lag_mean(value: float | tuple[float, ...]) -> float | tuple[float, ...]:
-    """Reject a non-finite `own_lag_mean`, scalar or entry of a sequence."""
+    """Reject a non-finite `own_lag_mean`, scalar or entry of a sequence.
+
+    Args:
+        value: The `own_lag_mean` field value, a scalar or one entry per variable.
+
+    Returns:
+        `value`, unchanged.
+
+    Raises:
+        ValueError: If `value`, or any entry of it, is NaN or infinite.
+    """
     values = value if isinstance(value, tuple) else (value,)
     if not all(math.isfinite(v) for v in values):
         raise ValueError(f"own_lag_mean must be finite, got {value!r}")
@@ -20,6 +30,13 @@ def _require_finite_own_lag_mean(value: float | tuple[float, ...]) -> float | tu
 
 def _own_lag_mean_per_variable(own_lag_mean: float | tuple[float, ...], n_vars: int) -> np.ndarray:
     """`own_lag_mean` as an array of shape `(n_vars,)`, one entry per variable.
+
+    Args:
+        own_lag_mean: The `own_lag_mean` field value, a scalar or one entry per variable.
+        n_vars: Number of endogenous variables.
+
+    Returns:
+        Array of shape `(n_vars,)`: the scalar repeated, or the sequence as given.
 
     Raises:
         ValueError: If `own_lag_mean` is a sequence whose length is not `n_vars`.
@@ -186,8 +203,11 @@ class NIWPrior(ImpulsoModel):
     contradicts an own-lag mean of 0. Following Banbura, Giannone and Reichlin (2010,
     eq. 9), variable `i`'s sum-of-coefficients dummy observation is multiplied by
     `own_lag_mean[i]`: a variable with mean 1 keeps it unchanged, a variable with mean 0
-    has none, and any other mean keeps the belief that the own lags sum to 1 with the
-    observation's weight multiplied by that mean. The single-unit-root prior does not
+    has none, and any other nonzero mean, negative included, keeps the belief that the
+    own lags sum to 1 with the observation multiplied by that mean, so its precision is
+    multiplied by the mean squared. Each kept observation adds one inverse-Wishart
+    degree of freedom whatever its weight, so the prior jumps between a mean of exactly 0
+    and a mean close to 0. The single-unit-root prior does not
     depend on `own_lag_mean`: it states `y0 = c + (A_1 + ... + A_p) y0`, with `y0` the
     mean of the first `p` observations, which holds both when the variables sit at their
     unconditional mean and when they have unit roots without drift (Giannone, Lenza and

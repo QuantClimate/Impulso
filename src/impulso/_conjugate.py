@@ -111,8 +111,10 @@ def minnesota_dummies(
       1 keeps the full row; a variable with mean 0 gets no row, because the
       multiplied row would be all zeros and would still add one inverse-Wishart
       degree of freedom (see `_prior_dof`) while stating nothing about the
-      coefficients; any other mean keeps the belief that the own lags sum to 1, with
-      the row's weight multiplied by that mean.
+      coefficients; any other nonzero mean, negative included, keeps the belief that
+      the own lags sum to 1, with the row multiplied by that mean, so its precision is
+      multiplied by the mean squared. A kept row adds its degree of freedom whatever
+      its weight, so the prior jumps between a mean of exactly 0 and a mean close to 0.
     * The **single-unit-root** row does not depend on `own_lag_mean`. It states
       `y0 = c + (A_1 + ... + A_p) y0`, which holds both when the variables sit at their
       unconditional mean and when they have unit roots without drift (Giannone, Lenza
@@ -150,7 +152,7 @@ def minnesota_dummies(
     p = n_lags
     k = 1 + n * p
     y0 = y[:p].mean(axis=0)
-    delta = np.broadcast_to(np.asarray(own_lag_mean, dtype=float), (n,))
+    own_lag_mean = np.broadcast_to(np.asarray(own_lag_mean, dtype=float), (n,))
 
     lags = np.arange(1, p + 1)
     # X magnitude per (lag, var): sqrt(1 / prior variance).
@@ -160,7 +162,7 @@ def minnesota_dummies(
     x_lag = np.zeros((n * p, k))
     x_lag[np.arange(n * p), 1 + np.arange(n * p)] = mag.reshape(-1)
     y_lag = np.zeros((n * p, n))
-    y_lag[np.arange(n), np.arange(n)] = delta * mag[0]  # own first lag, prior mean delta
+    y_lag[np.arange(n), np.arange(n)] = own_lag_mean * mag[0]  # own first lag, prior mean own_lag_mean
 
     # Block B: inverse-Wishart prior scale (regressors zero).
     x_cov = np.zeros((n, k))
@@ -184,10 +186,10 @@ def minnesota_dummies(
 
     if mu_soc is not None:
         w = 1.0 / mu_soc
-        # Banbura-Giannone-Reichlin (2010, eq. 9): row i is multiplied by delta_i. A row
-        # with delta_i = 0 is all zeros, so it is dropped rather than counted as an
-        # observation (see the docstring).
-        soc = np.diag(delta * y0)[delta != 0.0]
+        # Banbura-Giannone-Reichlin (2010, eq. 9): row i is multiplied by own_lag_mean[i].
+        # A row with own_lag_mean[i] = 0 is all zeros, so it is dropped rather than
+        # counted as an observation (see the docstring).
+        soc = np.diag(own_lag_mean * y0)[own_lag_mean != 0.0]
         x_soc = np.zeros((soc.shape[0], k))
         x_soc[:, 1:] = w * np.tile(soc, p)
         x_blocks.append(x_soc)
