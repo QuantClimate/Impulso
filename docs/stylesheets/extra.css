@@ -149,3 +149,132 @@ button:focus-visible {
     outline: 2px solid var(--accent-9);
     outline-offset: 2px;
 }
+
+/* Tighter list spacing. shibuya puts a .5em top and bottom margin on every
+   list item, and docutils wraps each item's text in a paragraph that
+   shibuya also gives a margin: .85rem in a list docutils marks `.simple`
+   (every item one paragraph, plus an optional nested list), 1rem top and
+   1.25rem bottom in any other list. Adjacent margins collapse, so at the
+   default 16px font size items sat 13.6px apart in a `.simple` list and
+   20px apart in any other, on top of the 1.75 line height (1.75 times the
+   font size). The rules below give list items and nested lists a .2em
+   margin, take the margin off the paragraph in a `.simple` list, and take
+   the outer margin off the first and last block in any item, so items sit
+   3.2px apart in every list. Paragraphs inside a multi-paragraph item keep
+   the theme's spacing between them. Each selector matches the theme's
+   specificity or exceeds it, and this file loads after the theme. */
+.yue li,
+.yue ul ul,
+.yue ul ol,
+.yue ol ul,
+.yue ol ol {
+    margin-top: .2em;
+    margin-bottom: .2em;
+}
+
+.yue ul.simple p,
+.yue ol.simple p {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.yue li > :first-child {
+    margin-top: 0;
+}
+
+.yue li > :last-child {
+    margin-bottom: 0;
+}
+
+/* Tighter heading spacing. shibuya's heading margins, at the default 16px
+   font size: h1 32px below; h2 48px above and 24px below; h3 32px above
+   and 12px below; h4 24px above and 8px below. The rules below cut them to
+   h1 18px below; h2 36px above and 12px below; h3 28px above and 8px
+   below; h4 24px above and 4px below. Each margin is in em, so it scales
+   with that heading's own font size (h1 2.25em, h2 1.5em, h3 1.25em, h4
+   1em). shibuya zeroes the top margin of the element after an h2, h3 or
+   h4, but a subheading that follows straight on sits inside a new
+   `<section>`, so its own top margin collapsed through and set the gap;
+   the last rule zeroes it, leaving the upper heading's bottom margin as
+   the gap. Where a code block or admonition precedes a heading, that
+   block's 2rem (32px) bottom margin still wins the collapse. Each selector
+   matches or exceeds shibuya's specificity, and this file loads after
+   shibuya's stylesheet. */
+.yue h1 {
+    margin-bottom: .5em;
+}
+
+.yue h2 {
+    margin-top: 1.5em;
+    margin-bottom: .5em;
+}
+
+.yue h3 {
+    margin-top: 1.4em;
+    margin-bottom: .4em;
+}
+
+.yue h4 {
+    margin-bottom: .25em;
+}
+
+.yue :is(h1, h2, h3) + section > :is(h2, h3, h4):first-child {
+    margin-top: 0;
+}
+
+/* Tighter display-equation spacing. shibuya wraps each display equation in
+   a `.math-wrapper` with a 2rem (32px) top and bottom margin, and MathJax 4
+   gives the equation inside it a further .7em margin and .3em padding.
+   The wrapper scrolls sideways, so the two margins never collapse: the
+   equation sat about 48px from the text above and below it. The rules
+   below cut the wrapper margin to 1rem (16px) and remove MathJax's margin,
+   leaving about 21px below the equation and 25px above it (the
+   paragraph's own 1.25rem bottom margin wins the collapse above). MathJax
+   scales its font to match the surrounding text, so its em figures are
+   approximate. MathJax adds its stylesheet after this file, so the
+   selector outranks MathJax's `mjx-container[display]` rule (specificity
+   0,1,1) instead of relying on load order. */
+.yue .math-wrapper {
+    margin-top: 1rem;
+    margin-bottom: 1rem;
+}
+
+.yue .math-wrapper mjx-container[display] {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* Equation numbers on the equation's own line. Sphinx writes a numbered
+   equation's number (for example "(7)") and its permalink as `span.eqno`
+   before the equation, and floats it right in its basic theme stylesheet,
+   which shibuya does not load. Unstyled, the number took a line of its own
+   above the equation. The rules below lay a numbered equation out as a
+   row: an empty 3.5em spacer, the equation, then the number, at least
+   3.5em wide and right-aligned. The spacer and the number balance, so the
+   equation stays centred. The equation never shrinks below its own width,
+   so an equation too wide for the column pushes the number right and the
+   wrapper scrolls sideways, instead of the number covering it. Browsers
+   without `:has()` (Firefox before 121) keep the number on its own
+   line. */
+.yue div.math:has(> span.eqno) {
+    display: flex;
+    align-items: center;
+}
+
+.yue div.math:has(> span.eqno)::before {
+    content: "";
+    flex: none;
+    width: 3.5em;
+}
+
+.yue div.math:has(> span.eqno) > mjx-container {
+    flex: 1 0 auto;
+}
+
+.yue div.math > span.eqno {
+    flex: none;
+    order: 1;
+    min-width: 3.5em;
+    white-space: nowrap;
+    text-align: right;
+}
