@@ -1,5 +1,13 @@
 # Cloudflare static-asset rules, copied to the site root by html_extra_path.
 # html_handling is "none" in docs/wrangler.jsonc, so a directory URL only
 # serves its index.html through these rules.
+# The per-section landing pages were folded into the sidebar groups in index.md.
+# These must precede the /*/ splat rule, which would otherwise match first.
+/tutorials/ / 301
+/tutorials/index.html / 301
+/how-to/ / 301
+/how-to/index.html / 301
+/explanation/ / 301
+/explanation/index.html / 301
 / /index.html 200
 /*/ /:splat/index.html 200

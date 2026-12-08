@@ -14,13 +14,30 @@
 
 # %% [markdown]
 # # Stochastic volatility: modelling time-varying uncertainty
+#
 # ## Why time-varying volatility matters
 #
-# U.S. monthly CPI inflation is not a single well-behaved process. Look at any plot of the series from 1965 onward and two regimes jump out. The 1970s and early 1980s were a period of high and erratic inflation driven by oil shocks, wage-price dynamics, and a Federal Reserve that had not yet committed to disinflation. From the mid-1980s through the early 2000s the picture changed. Inflation settled at a lower level and its month-to-month variability collapsed. This calmer period is usually called the *Great Moderation*. A constant-variance model fitted over the full sample will average across these regimes, overstating the noise in quiet periods and understating it in turbulent ones.
+# From 1965 to 2026, US monthly Consumer Price Index (CPI) inflation moves through distinct
+# volatility regimes. In the 1970s and early 1980s, oil shocks, wage–price spirals, and an
+# uncommitted Federal Reserve drove high, erratic inflation. From the mid-1980s to the early
+# 2000s, inflation fell and its month-to-month variability collapsed, a calm stretch known as the
+# *Great Moderation*. A constant-variance (**homoscedastic**) model fitted to the full sample
+# averages both regimes, overstating noise in calm periods and understating it in crises.
 #
-# Stochastic volatility (SV) models address this directly. Rather than assuming a single residual variance $\sigma^2$, we let the log of the conditional variance evolve as its own latent stochastic process. The observation equation says the series is centered at its mean and shocked by Gaussian noise whose scale depends on the latent log-volatility at that date; the state equation says log-volatility itself drifts or mean-reverts over time. The output is a posterior path of conditional standard deviations, one per observation, which tracks how uncertainty rises and falls across the sample. This is the modelling tradition that {cite:t}`kimShephardChib1998` formalised for financial returns and that {cite:t}`cogleySargent2005` and {cite:t}`primiceri2005` brought into empirical macroeconomics.
+# **Stochastic volatility (SV)** models replace a fixed residual variance $\sigma^2$ with an
+# unobserved (**latent**) log-variance process. An observation equation centres the series at its
+# mean with Gaussian noise scaled by that month's log-volatility; a state equation lets
+# log-volatility drift or mean-revert. Inference yields a monthly path of conditional standard
+# deviations (SDs) tracking how uncertainty rises and falls. {cite:t}`kimShephardChib1998`
+# formalised this framework for financial returns, and {cite:t}`cogleySargent2005` and
+# {cite:t}`primiceri2005` brought it into empirical macroeconomics.
 #
-# In this notebook we fit two SV specifications to US CPI inflation: a random-walk log-volatility model, which places no anchor on the volatility level, and an AR(1) variant, which pulls log-volatility toward a long-run mean. We then use the fitted model to generate a density forecast whose width reflects genuine uncertainty about future volatility, not just about the conditional mean.
+# We fit two univariate SV models to US inflation: a **random-walk** model (unanchored
+# volatility) and a first-order autoregressive, **AR(1)**, model (mean-reverting volatility).
+# From the random-walk posterior we generate a 12-month **density forecast** (a full predictive
+# distribution) that propagates level and volatility uncertainty, then embed stochastic
+# volatility in a three-variable **vector autoregression (VAR)** with time-varying impulse
+# responses.
 
 # %% tags=["remove-cell"]
 import logging
@@ -51,7 +68,11 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Data
 #
-# We reuse the monthly macro dataset shipped with the monetary-policy tutorial. The file starts in January 1965 and runs to the latest available month, and includes a CPI-like `prices` column expressed as $100 \times \log(\text{CPI})$. Month-on-month inflation, in percentage points, is the first difference of that column.
+# We load `data/monetary_policy.csv` from the [monetary-policy tutorial](monetary-policy.py):
+# 734 monthly US observations (`1965-01` to `2026-03`) of industrial production (`output`),
+# consumer prices (`prices`), and the federal funds rate (`rate`). Taking
+# `100.0 * np.log(df["prices"]).diff()` gives a 733-month inflation series (February 1965 to
+# March 2026).
 
 # %%
 df = pd.read_csv("data/monetary_policy.csv", parse_dates=["date"], index_col="date")
@@ -65,9 +86,10 @@ print("\nLast five:")
 print(inflation.tail())
 
 # %% [markdown]
-# The resulting series is monthly CPI inflation in percent. It starts in February 1965, one month after the raw CPI series begins, and runs through the most recent CPI release.
+# {numref}`raw-inflation` plots this 733-month series (labelled `Inflation (% m/m)`) alongside
+# its trailing 12-month rolling SD.
 
-# %% mystnb={"figure": {"caption": "US monthly CPI inflation and a 12-month rolling standard deviation.", "name": "raw-inflation"}, "image": {"alt": "Two panels: monthly US CPI inflation since 1965, and a 12-month rolling standard deviation that is high in the 1970s and falls sharply after the mid-1980s."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "US monthly CPI inflation (1965–2026) and its 12-month rolling standard deviation.", "name": "raw-inflation"}, "image": {"alt": "Two stacked time-series panels from 1965 to 2026: monthly US CPI inflation on top, and a 12-month rolling standard deviation below that stays high in the 1970s, drops after the mid-1980s, and spikes in 2008–09 and after 2020."}} tags=["remove-input"]
 rolling_window = 12
 rolling_sd = inflation.rolling(rolling_window).std()
 
@@ -90,32 +112,100 @@ _ = axes[1].legend()
 
 
 # %% [markdown]
-# The rolling standard deviation makes the regime shift obvious. Volatility is elevated in the 1970s, spikes around the early-1980s disinflation, and then settles into a much narrower band from the mid-1980s onward. A rolling window is a useful diagnostic but it is a crude estimator: the window is fixed, the weights are flat, and the implied volatility at date $t$ uses data from $t - 11$ through $t$ with no pooling toward a prior or adjacent periods. The SV model will give us a smoother, probabilistically coherent volatility path.
+# The rolling SD traces each regime shift: it peaks at 0.119 in September 1973 and 0.095 in April
+# 1983, averages 0.035 in 1985–2006, spikes to 0.148 in February 2009, and reaches 0.075 in
+# December 2022. As an estimator, a rolling window is crude: it applies flat weights over a fixed
+# 12-month window ($t - 11$ to $t$), without smoothing across adjacent months or quantifying
+# uncertainty. An SV model delivers a smooth volatility path with posterior uncertainty.
 #
 # ## Model
 #
-# The random-walk stochastic volatility model is a two-equation state-space system. For the observed series $y_t$, $$y_t = \mu + u_t, \qquad u_t \sim N\!\left(0,\, \exp(h_t)\right),$$ and for the latent log-volatility $h_t$, $$h_t = h_{t-1} + \sigma_\eta\, \eta_t, \qquad \eta_t \sim N(0, 1).$$ Here $\mu$ is the unconditional mean of the series, $h_t$ is the log of the conditional variance at date $t$, and $\sigma_\eta$ controls how fast log-volatility can move from one period to the next. The conditional standard deviation at $t$ is $\exp(h_t / 2)$, so a one-unit increase in $h_t$ multiplies the conditional SD by $e^{1/2} \approx 1.65$.
+# The random-walk SV model is a two-equation **state-space system**, pairing an observation
+# equation for the data $y_t$ with a state equation for the latent log-volatility $h_t$:
 #
-# Modelling log-volatility rather than the variance or the SD directly has two practical advantages. First, $\exp(h_t)$ is strictly positive for any real-valued $h_t$, so the parameterisation cannot wander into infeasible regions. Second, movements in $h_t$ are symmetric: a change of $+0.5$ and a change of $-0.5$ correspond to multiplicative moves of the same magnitude in the SD, which makes the random-walk innovation assumption more plausible.
+# $$
+# y_t = \mu + u_t, \qquad u_t \sim N\!\left(0,\, \exp(h_t)\right),
+# $$
+#
+# $$
+# h_t = h_{t-1} + \sigma_\eta\, \eta_t, \qquad \eta_t \sim N(0, 1).
+# $$
+#
+# Here $\mu$ is the unconditional mean of $y_t$, $h_t$ is the log conditional variance at month
+# $t$, and $\sigma_\eta$ (the volatility-of-volatility) governs monthly step size in $h_t$.
+# Because the conditional SD is $\exp(h_t / 2)$, adding 1 to $h_t$ multiplies it by
+# $e^{1/2} \approx 1.65$.
+#
+# Modelling $h_t$ instead of variance or SD brings two advantages. First, $\exp(h_t) > 0$ for all
+# real $h_t$, enforcing positive variance without constraints. Second, additive steps in $h_t$
+# are multiplicatively symmetric: changes of $+0.5$ and $-0.5$ scale the conditional SD by
+# reciprocal factors, matching Gaussian random-walk innovations.
 #
 # ### State-space structure and what it implies
 #
-# The two equations define a **linear Gaussian state-space system** in which the latent state controls the observation *variance* rather than the *mean*. Conditional on the full path $h_{1:T}$ the likelihood factorises, $$p(y_{1:T} \mid h_{1:T}, \mu) \;=\; \prod_{t=1}^{T} N\!\left(y_t;\, \mu,\, \exp(h_t)\right),$$ and each factor is cheap. The likelihood of the parameters $(\mu, \sigma_\eta)$ *alone* requires integrating the latent path out, $$p(y_{1:T} \mid \mu, \sigma_\eta) \;=\; \int p(y_{1:T} \mid h_{1:T}, \mu)\, p(h_{1:T} \mid \sigma_\eta)\, dh_{1:T}.$$ This $T$-dimensional integral has no closed form, which is why SV models are fit with MCMC or particle methods rather than direct maximum likelihood. MCMC sidesteps the integral by sampling the joint posterior $p(\mu, \sigma_\eta, h_{1:T} \mid y_{1:T})$ and reading off any marginal we need from the draws.
+# Because $h_t$ enters the observation *variance* nonlinearly via $\exp(h_t)$ rather than the
+# *mean*, standard linear Kalman filtering does not apply. Conditional on $h_{1:T}$, the
+# observation likelihood factorises into $T$ independent Gaussian terms:
 #
-# Marginally over $h_t$, the observation is a **scale mixture of normals**: $y_t = \mu + \exp(h_t / 2)\,\varepsilon_t$ with $\varepsilon_t \sim N(0, 1)$ independent of $h_t$. Three consequences follow that a fixed-variance model cannot reproduce. The marginal distribution of $y_t$ has heavier tails than a Gaussian. Squared residuals $(y_t - \mu)^2$ are positively autocorrelated — volatility clustering. And a realised large $|y_t|$ is evidence of a large $h_t$, which raises the posterior probability that $|y_{t+1}|$ is also large. These are exactly the stylised facts that motivate the model for macro and financial series.
+# $$
+# p(y_{1:T} \mid h_{1:T}, \mu) \;=\; \prod_{t=1}^{T} N\!\left(y_t;\, \mu,\, \exp(h_t)\right).
+# $$
 #
-# It is worth contrasting this setup with the GARCH family, which targets the same stylised facts by a different route. In GARCH, the conditional variance is a deterministic function of past observations, $h_t = \omega + \alpha\,(y_{t-1} - \mu)^2 + \beta\,h_{t-1}$, so given $(y_{1:t-1}, \omega, \alpha, \beta)$ the variance at $t$ is a known number and the likelihood factorises without an integral. The SV variance has its *own* innovation $\eta_t$ that is not observed, which makes it a random variable even after conditioning on the full history. That extra source of randomness is what lets SV allow volatility surprises — moments when the conditional variance jumps in a way not foreseeable from past squared returns — and it is also the reason the SV likelihood is intractable in closed form.
+# The marginal likelihood of $(\mu, \sigma_\eta)$ alone integrates out the latent path:
 #
-# The random-walk specification for $h_t$ is non-stationary. Conditional on $h_0$, $$h_t \mid h_0, \sigma_\eta \;\sim\; N\!\left(h_0,\, t\,\sigma_\eta^2\right),$$ so the unconditional variance of log-volatility grows linearly in $t$. That is the appropriate prior when there is no reason to anchor volatility to a particular level and we want the data to decide how far it drifts. The AR(1) variant introduced later replaces this with a mean-reverting state equation and restores stationarity.
+# $$
+# p(y_{1:T} \mid \mu, \sigma_\eta) \;=\; \int p(y_{1:T} \mid h_{1:T}, \mu)\, p(h_{1:T} \mid \sigma_\eta)\, dh_{1:T}.
+# $$
+#
+# This $T$-dimensional integral has no closed form, so estimation uses **Markov chain Monte Carlo
+# (MCMC)** or particle methods instead of direct maximum likelihood. MCMC sidesteps the integral
+# by drawing from the joint posterior $p(\mu, \sigma_\eta, h_{1:T} \mid y_{1:T})$, yielding any
+# marginal summary directly.
+#
+# Marginally over $h_t$, each observation is a **scale mixture of normals**:
+# $y_t = \mu + \exp(h_t / 2)\,\varepsilon_t$ with $\varepsilon_t \sim N(0, 1)$ independent of
+# $h_t$. Three empirical properties follow that a homoscedastic model misses:
+#
+# - **Heavy tails:** mixing across time-varying scales produces thicker tails than a single
+#   Gaussian.
+# - **Volatility clustering:** squared residuals $(y_t - \mu)^2$ are positively autocorrelated.
+# - **Shock persistence:** a large $|y_t|$ implies a high $h_t$, raising the posterior
+#   probability of a large $|y_{t+1}|$.
+#
+# Generalised Autoregressive Conditional Heteroscedasticity (**GARCH**) models reproduce these
+# stylised facts without a latent state. In GARCH(1, 1), the conditional variance is a
+# deterministic function of past observations,
+# $\sigma_t^2 = \omega + \alpha\,(y_{t-1} - \mu)^2 + \beta\,\sigma_{t-1}^2$, so given
+# $(y_{1:t-1}, \omega, \alpha, \beta)$ the variance at $t$ is known and the likelihood evaluates
+# in closed form. An SV model adds an unobserved shock $\eta_t$ to the variance equation, keeping
+# $\exp(h_t)$ random given the full history. That extra shock allows volatility surprises
+# (variance jumps unforeseeable from past squared residuals), at the cost of an intractable
+# marginal likelihood.
+#
+# The random-walk state equation is **non-stationary**: conditional on $h_0$,
+#
+# $$
+# h_t \mid h_0, \sigma_\eta \;\sim\; N\!\left(h_0,\, t\,\sigma_\eta^2\right),
+# $$
+#
+# so the prior variance of $h_t$ grows linearly with $t$. This prior leaves volatility
+# unanchored, letting the data dictate how far $h_t$ drifts. The AR(1) model below adds mean
+# reversion and restores stationarity.
 #
 # :::{admonition} NUTS on the SV likelihood
 # :class: note
 #
-# We sample the SV model with PyMC's NUTS using a non-centered reparameterisation of the latent log-volatility path. Non-centering lets Hamiltonian Monte Carlo traverse the funnel geometry induced by $\sigma_\eta$ without the auxiliary-mixture approximation introduced by {cite:t}`kimShephardChib1998` to make the likelihood conditionally Gaussian.
+# Impulso samples the SV model with PyMC's **No-U-Turn Sampler (NUTS)** using a non-centred
+# reparameterisation of $h_{1:T}$. Non-centring lets Hamiltonian Monte Carlo navigate the narrow
+# funnel geometry created by small $\sigma_\eta$, avoiding the auxiliary-mixture approximation
+# that {cite:t}`kimShephardChib1998` used to make the likelihood conditionally Gaussian.
 # :::
+#
 # ## Fitting the random-walk SV model
 #
-# We wrap the inflation series in an `SVData` container and fit a `StochasticVolatility` model with random-walk log-vol dynamics.
+# We wrap `inflation` in `SVData` and fit `StochasticVolatility(dynamics="random_walk")` with
+# NUTS (4 chains of 1,500 draws after 1,500 warm-up iterations via `nutpie`; 1 chain of 50 draws
+# when `IMPULSO_DOCS_CI=1`).
 
 # %%
 data = SVData.from_series(inflation, name="inflation")
@@ -146,15 +236,19 @@ fitted = StochasticVolatility(dynamics="random_walk").fit(data, sampler=sampler)
 # %% [markdown]
 # ## The posterior volatility path
 #
-# `fitted.volatility()` returns a `VolatilityResult` whose `.plot()` method shows the posterior median of $\exp(h_t / 2)$ together with a highest-density interval.
+# `fitted.volatility()` returns a `VolatilityResult` whose `.plot()` method plots the posterior
+# median of $\exp(h_t / 2)$ with 68% and 90% **highest-density intervals (HDIs)**, the narrowest
+# intervals containing each share of posterior probability ({numref}`vol-path`).
 
-# %% mystnb={"figure": {"caption": "Posterior conditional SD of US CPI inflation from the random-walk SV fit.", "name": "vol-path"}, "image": {"alt": "Posterior median conditional standard deviation of US inflation with credible band: high through the 1970s, collapsing after the mid-1980s Great Moderation."}}
+# %% mystnb={"figure": {"caption": "Posterior conditional SD of US CPI inflation from the random-walk SV fit (median with 68% and 90% HDIs).", "name": "vol-path"}, "image": {"alt": "Posterior median conditional standard deviation of US CPI inflation with 68% and 90% credible bands: elevated across the 1970s and collapsing after the mid-1980s Great Moderation."}}
 fig = fitted.volatility().plot()
 
 # %% [markdown]
-# To see how the volatility path lines up with the macroeconomic narrative we overlay NBER recession dates that fall within the sample. These are the recessions dated by the NBER Business Cycle Dating Committee from 1965 onward.
+# Overlaying the eight US recessions dated by the National Bureau of Economic Research (NBER)
+# Business Cycle Dating Committee since 1965 aligns the volatility path with macroeconomic
+# downturns ({numref}`vol-path-nber`).
 
-# %% mystnb={"figure": {"caption": "Posterior conditional SD with NBER recessions shaded.", "name": "vol-path-nber"}, "image": {"alt": "Conditional standard deviation path with NBER recessions shaded: volatility peaks align with the 1973-75 and 1980-82 recessions and rise again after 2020."}}
+# %% mystnb={"figure": {"caption": "Posterior conditional SD with the eight NBER recessions since 1965 shaded.", "name": "vol-path-nber"}, "image": {"alt": "Conditional standard deviation path with eight NBER recessions shaded: volatility peaks align with the 1973–75 and 1980–82 recessions, tick up in 2007–09, and rise again after 2020."}}
 fig = fitted.volatility().plot()
 ax = plt.gcf().axes[0]
 nber_recessions = [
@@ -176,13 +270,18 @@ for start, end in nber_recessions:
     )
 
 # %% [markdown]
-# The posterior volatility is elevated throughout the 1970s and peaks during the 1973-75 and 1980-82 recessions. From the mid-1980s onward the conditional SD drops to roughly a third of its 1970s level — the Great Moderation signature that a constant-variance model could not capture — with only mild bumps around the 1990-91 and 2001 recessions. The 2007-09 financial crisis produces a visible uptick, and the 2020 COVID shock and the post-2021 inflation surge push the conditional SD back toward levels not seen since the early 1980s.
+# Posterior volatility stays high across the 1970s and peaks in the 1973–75 and 1980–82
+# recessions. From the mid-1980s onwards, the conditional SD falls to roughly a third of its
+# 1970s level (the Great Moderation shift a constant-variance model misses), with mild bumps in
+# the 1990–91 and 2001 recessions. Volatility rises during the 2007–09 financial crisis, and the
+# 2020 COVID-19 shock and post-2021 inflation surge push the conditional SD back towards
+# early-1980s levels.
 #
 # ## Posterior SD versus rolling SD
 #
-# How does the SV posterior compare with the naive 12-month rolling estimator we plotted earlier? We overlay them on the same axes.
+# {numref}`vol-vs-rolling` overlays the SV posterior median SD on the 12-month rolling SD.
 
-# %% mystnb={"figure": {"caption": "Posterior median conditional SD from the SV model in the ledger accent versus a muted 12-month rolling SD.", "name": "vol-vs-rolling"}, "image": {"alt": "SV posterior median SD overlaid on the 12-month rolling SD: both agree on the broad shape, but the SV path is smoother and avoids step changes."}}
+# %% mystnb={"figure": {"caption": "SV posterior median conditional SD overlaid on the 12-month rolling SD.", "name": "vol-vs-rolling"}, "image": {"alt": "SV posterior median SD overlaid on the 12-month rolling SD: both capture the same broad regimes, while the SV path is smoother and avoids step changes."}}
 posterior_sd = fitted.volatility().median()
 
 fig, ax = plt.subplots(figsize=(9, 4))
@@ -206,17 +305,39 @@ plotting.legend_below(ax, per_row=2)
 _ = plotting.serif_title("SV posterior SD vs rolling SD — US CPI inflation", ax)
 
 # %% [markdown]
-# Both estimators agree on the overall shape: high in the 1970s and early 1980s, low from the mid-1980s onward. The SV posterior is visibly smoother and avoids the sharp step changes the rolling estimator produces when a single unusual month enters or leaves the window. The posterior also pools information across the full sample through the random-walk prior on $h_t$, whereas the rolling SD uses only the most recent 12 observations.
+# Both estimators share the same broad shape: high in the 1970s and early 1980s, low from the
+# mid-1980s onwards. The SV posterior is smoother and avoids the step changes triggered when an
+# extreme month enters or leaves a 12-month window, because the random-walk prior pools
+# information across all 733 months rather than weighting only the trailing 12.
 #
-# The gap between the two estimators is most striking in the 1970s and early 1980s, and it almost vanishes in 2008 and 2020. That asymmetry is not about volatility at all — it is about how each estimator treats the *mean*. The rolling SD subtracts a *local* 12-month average before squaring, so slow drift in the level of inflation is absorbed into the mean and never shows up as variance. The SV model has a single *global* $\mu$, so every observation is residualised against one constant over the whole sample. When inflation ran at roughly 1% a month for years at a stretch, those deviations from the full-sample mean were enormous, and $\exp(h_t/2)$ had to stretch to accommodate them. The spikes in 2008 and 2020 were short and the level around them was close to the long-run mean, so a local window and a global constant see almost the same residuals and the two lines coincide.
+# The two curves diverge in the 1970s and early 1980s yet nearly coincide in 2008 and 2020. That
+# gap reflects how each estimator treats the *mean*. The rolling SD subtracts a *local* 12-month
+# average before squaring, absorbing slow level drift into the moving mean. The SV model centres
+# every observation on one *global* $\mu$. Because the inflation series averaged 0.167 across
+# 1973–1982 against a full-sample mean of 0.071, those sustained deviations pushed
+# $\exp(h_t / 2)$ upwards. The 2008 and 2020 spikes were brief and sat near the long-run mean, so
+# local and global demeaned residuals match and the two curves converge.
 #
 # ## AR(1) dynamics for log-volatility
 #
-# The random-walk specification places no anchor on the level of log-volatility: if $\sigma_\eta$ is small the path drifts slowly, if it is large the path wanders. An AR(1) alternative adds explicit mean reversion, $$h_t = \alpha + \phi\,(h_{t-1} - \alpha) + \sigma_\eta\, \eta_t,$$ with $|\phi| < 1$. This lets the data speak to whether log-volatility tends to return to a long-run level $\alpha$ and, if so, how fast. A persistence parameter $\phi$ posterior concentrated near 1 is consistent with the random-walk approximation being adequate; values meaningfully below 1 indicate stronger mean reversion than a pure random walk allows.
+# The random-walk prior leaves log-volatility unanchored: small $\sigma_\eta$ produces slow
+# drift, and large $\sigma_\eta$ lets the path wander. An AR(1) state equation adds mean
+# reversion:
 #
-# Instead of the `"ar1"` shorthand used above, we pass an explicit `AR1()` dynamics object. Both forms are equivalent; the object form is the extension point if you want to add a new dynamics (e.g. SVt or SV with leverage) without editing the library — implement the `SVDynamics` protocol and pass an instance here.
+# $$
+# h_t = \alpha + \phi\,(h_{t-1} - \alpha) + \sigma_\eta\, \eta_t, \qquad \eta_t \sim N(0, 1),
+# $$
+#
+# with $|\phi| < 1$. The data estimate the long-run level $\alpha$ and persistence $\phi$:
+# posterior mass near $\phi = 1$ supports the random walk, while lower values indicate faster
+# mean reversion.
+#
+# Instead of the `"ar1"` shorthand (parallel to `"random_walk"` above), we pass an explicit
+# `AR1()` instance. Both forms are equivalent; passing an object extends the library to custom
+# dynamics (such as Student-$t$ errors or correlated level and volatility shocks) by
+# implementing the `SVDynamics` protocol.
 
-# %% mystnb={"image": {"alt": "Posterior conditional standard deviation from the AR(1) stochastic volatility fit, qualitatively similar to the random-walk path."}}
+# %% mystnb={"image": {"alt": "Posterior conditional standard deviation from the AR(1) stochastic volatility fit, tracking the random-walk path closely across the sample."}}
 if ci:
     sampler_ar1 = NUTSSampler(
         draws=50,
@@ -242,22 +363,41 @@ fitted_ar1 = StochasticVolatility(dynamics=AR1()).fit(data, sampler=sampler_ar1)
 fig_ar1 = fitted_ar1.volatility().plot()
 
 # %% [markdown]
-# The AR(1) volatility path should look qualitatively similar to the random-walk version on the bulk of the sample. The two disagree mostly at the tails, where the AR(1) prior pulls the path toward $\alpha$ while the random walk lets it drift. Inspecting the posterior of $\phi$ is the quickest way to decide whether that mean reversion is informative: if the mass sits very close to 1, the two specifications are almost indistinguishable.
+# The AR(1) volatility path closely tracks the random-walk posterior across most of the sample,
+# diverging chiefly during extreme episodes where the AR(1) prior pulls $h_t$ towards $\alpha$
+# while the random walk drifts. Checking the posterior of $\phi$ tests whether mean reversion
+# matters: mass concentrated near 1 leaves both models nearly identical.
 #
 # ## Density forecasts
 #
-# With the random-walk SV fit we can generate a density forecast. For each posterior draw we simulate forward 12 months by evolving $h_{T+h}$ as $h_T + \sum_{s=1}^{h} \sigma_\eta \eta_s$ and then drawing $y_{T+h} = \mu + \exp(h_{T+h}/2)\, \varepsilon_{T+h}$.
+# Calling `fitted.forecast(steps=12)` builds a 12-month density forecast from the random-walk
+# posterior ({numref}`sv-forecast`). For each posterior draw and horizon $k = 1, \dots, 12$,
+# Impulso evolves $h_{T+k} = h_T + \sum_{s=1}^{k} \sigma_\eta\,\eta_s$ and draws
+# $y_{T+k} = \mu + \exp(h_{T+k} / 2)\,\varepsilon_{T+k}$.
 
-# %% mystnb={"figure": {"caption": "12-step density forecast from the random-walk SV model.", "name": "sv-forecast"}, "image": {"alt": "12-month density forecast fan chart for inflation: the median with credible bands whose modest widening reflects the small posterior volatility-of-volatility."}}
+# %% mystnb={"figure": {"caption": "12-month density forecast from the random-walk SV model (posterior median with 68% and 90% HDIs).", "name": "sv-forecast"}, "image": {"alt": "12-month density forecast fan chart for US CPI inflation: posterior median with 68% and 90% credible bands whose modest widening reflects the small posterior volatility-of-volatility."}}
 forecast = fitted.forecast(steps=12)
 fig_fcst = forecast.plot()
 
 # %% [markdown]
-# In principle the fan should widen with horizon: $\mathrm{Var}(h_{T+h}\mid h_T,\sigma_\eta) = h\,\sigma_\eta^2$ grows linearly in $h$, and $\mathrm{Var}(y_{T+h})$ inherits an $\exp(0.5\, h\, \sigma_\eta^2)$ factor on top of $\exp(h_T)$. In practice the visible widening here is modest: the posterior $\sigma_\eta$ for monthly CPI inflation is small, so over twelve steps the forward-dispersion factor on the conditional SD is only a few percent, and the bulk of the fan width comes from posterior uncertainty in $h_T$ itself rather than from forward dispersion. Pushing the horizon out further, or using a series with a larger $\sigma_\eta$, makes the geometric growth easier to see.
+# Because $\mathrm{Var}(h_{T+k} \mid h_T, \sigma_\eta) = k\,\sigma_\eta^2$ grows linearly in
+# $k$, the predictive variance $\mathrm{Var}(y_{T+k} \mid \mu, h_T, \sigma_\eta)$ multiplies
+# $\exp(h_T)$ by $\exp(0.5\,k\,\sigma_\eta^2)$ (scaling the predictive SD by
+# $\exp(0.25\,k\,\sigma_\eta^2)$). For monthly inflation, the posterior $\sigma_\eta$ keeps this
+# multiplier close to 1 over 12 months, so posterior uncertainty in the terminal state $h_T$ drives
+# most of the fan width. Longer horizons or larger $\sigma_\eta$ expose the geometric widening.
 #
 # ## Stochastic volatility inside a VAR
 #
-# The same `monetary_policy.csv` we loaded earlier already carries a multivariate macro panel (`output`, `prices`, `rate`). To swap the homoscedastic VAR for one with multivariate Clark-style stochastic volatility {cite:p}`clark2011,carrieroClarkMarcellino2016`, pass `volatility="sv"` (or a `StochasticVolatility(...)` instance) when constructing the spec:
+# The same `monetary_policy.csv` file holds a three-variable panel (`output`, `prices`, and
+# `rate`; 734 monthly observations). Passing `volatility="sv"` (or a `StochasticVolatility(...)`
+# instance) to `VAR` replaces constant residual covariance with multivariate Clark-style
+# stochastic volatility {cite:p}`clark2011,carrieroClarkMarcellino2016`: each series has its own
+# latent log-volatility $h_{i,t}$, scaled by a shared lower-triangular mixing matrix
+# $R_{\text{chol}}$ so the per-period Cholesky factor is
+# $L_t = \operatorname{diag}(\exp(h_t / 2))\,R_{\text{chol}}$ and $\Sigma_t = L_t L_t^\top$.
+# Below, we fit a VAR(2) with NUTS (2 chains of 500 draws after 1,000 warm-up iterations; 1 chain
+# of 50 draws in CI smoke mode).
 
 # %%
 from impulso import VAR, VARData
@@ -288,14 +428,18 @@ else:
 fitted_var = VAR(lags=2, volatility="sv").fit(var_data, sampler=sampler_var)
 
 # %% [markdown]
-# For a constant-volatility VAR, `FittedVAR.sigma()` returns a single covariance matrix per posterior draw, shape `(chains, draws, n_vars, n_vars)`. With `volatility="sv"` it returns a full per-period path:
+# Under constant volatility, `FittedVAR.sigma()` returns one covariance matrix per draw with
+# shape `(chains, draws, n_vars, n_vars)`. With `volatility="sv"`, it returns a full path of
+# shape `(chains, draws, T_eff, n_vars, n_vars)` (`T_eff = 732` effective months after 2 initial
+# lags; `n_vars = 3`):
 
 # %%
 sigma_path = fitted_var.sigma()
 print(sigma_path.shape)  # (chains, draws, T_eff, n_vars, n_vars)
 
 # %% [markdown]
-# The per-variable log-volatility paths live in the posterior under the stacked `h` deterministic, shape `(chains, draws, T_eff, n_vars)`:
+# The posterior stores the stacked log-volatility paths under `h` with shape
+# `(chains, draws, T_eff, n_vars)`:
 
 # %%
 h = fitted_var.idata.posterior["h"]
@@ -304,13 +448,20 @@ print(h.dims, h.shape)
 # %% [markdown]
 # ## Time-varying impulse responses with `at=`
 #
-# When the volatility is time-varying, the structural impact matrix is too. The `at=` parameter on `impulse_response`, `fevd`, and `historical_decomposition` selects which date's Cholesky factor (and hence which structural impact matrix) the computation uses:
+# In a structural VAR, **Cholesky identification** factors the residual covariance into a
+# lower-triangular impact matrix $L_t$ mapping correlated reduced-form residuals to orthogonal
+# structural shocks; tracing a one-SD shock forward yields an **impulse response function
+# (IRF)**. Ordering `["output", "prices", "rate"]` lets output shocks move all three variables on
+# impact while delaying interest-rate effects on output and prices by one month. Because $L_t$
+# evolves over time, shock sizes change with the volatility regime. The `at=` argument on
+# `impulse_response`, `fevd` (**forecast error variance decomposition**, each shock's share of
+# forecast variance), and `historical_decomposition` selects which date's $L_t$ to use:
 #
-# - `at="last"` — most recent in-sample period (the default when the volatility is stochastic)
-# - `at=t` — a specific integer index into the lag-trimmed sample
-# - `at="all"` — every in-sample period; the result carries a `time` dim
+# - `at="last"`: final in-sample month (the default under stochastic volatility).
+# - `at=t`: a single integer index into the lag-trimmed sample.
+# - `at="all"`: every in-sample month, adding a `time` dimension to the output.
 #
-# For constant-volatility VARs, `at=` is a no-op (the same `L` applies at every date), so existing tutorials that omit it keep working unchanged.
+# In constant-volatility VARs, $L$ is fixed across dates and `at=` has no effect.
 
 # %%
 identified = fitted_var.set_identification_strategy(
@@ -318,7 +469,8 @@ identified = fitted_var.set_identification_strategy(
 )
 
 # %% [markdown]
-# A single date — the most recent in-sample period:
+# Setting `at="last"` evaluates 12-month impulse responses at the final in-sample month
+# (`2026-03`):
 
 # %%
 irf_latest = identified.impulse_response(horizon=12, at="last")
@@ -326,7 +478,9 @@ irf_latest_arr = irf_latest.idata.posterior_predictive["irf"]
 print(irf_latest_arr.shape)  # (chains, draws, horizon+1, n_vars, n_vars)
 
 # %% [markdown]
-# A specific historical date. The integer index is into the lag-trimmed sample, so we offset by `n_lags` when resolving from the calendar index:
+# An integer index selects a historical month. Because the VAR(2) trims 2 initial observations,
+# calendar dates resolve against `var_data.index[fitted_var.n_lags :]` (January 1982 sits at
+# index 202):
 
 # %%
 trimmed_index = var_data.index[fitted_var.n_lags :]
@@ -335,7 +489,9 @@ irf_1982 = identified.impulse_response(horizon=12, at=t_1982)
 print(irf_1982.idata.posterior_predictive["irf"].shape)
 
 # %% [markdown]
-# Every in-sample date in one call. The result is a six-dimensional array — `(chains, draws, time, horizon+1, n_vars, n_vars)` — that you usually post-process directly via `irf_all.idata` rather than `.median()` / `.plot()`, which intentionally raise for the time-aware result:
+# Setting `at="all"` evaluates all 732 effective dates in one call, returning a six-dimensional
+# array `(chains, draws, time, horizon+1, n_vars, n_vars)`. Post-process this output directly
+# through `irf_all.idata`, as `.median()` and `.plot()` raise on time-indexed results:
 
 # %%
 irf_all = identified.impulse_response(horizon=12, at="all")
@@ -344,8 +500,8 @@ print(irf_all_arr.shape)
 print(irf_all_arr.dims)
 
 # %% [markdown]
-# The same `at=` argument is accepted by `fevd` and `historical_decomposition` with the same semantics.
+# Both `fevd` and `historical_decomposition` accept `at=` with the same options.
 #
 # ## References
 #
-# The works cited above are collected on the [project bibliography](../references.md) page.
+# See the [project bibliography](../references.md) for full details.

@@ -1,10 +1,11 @@
 # Choosing Lag Order
 
-Impulso provides two ways to set the lag order for your VAR model.
+A vector autoregression of order $p$, or VAR($p$), predicts each series from $p$ past
+periods of all endogenous series. Pass $p$ directly or select it by information criterion.
 
 ## Fixed lag order
 
-If you know the lag order you want, pass an integer:
+Pass a positive integer for a fixed lag order:
 
 ```python
 from impulso import VAR
@@ -14,13 +15,15 @@ spec = VAR(lags=4, prior="minnesota")
 
 ## Automatic selection via information criteria
 
-Pass a criterion name (`"aic"`, `"bic"`, or `"hq"`) and Impulso selects the optimal lag via OLS:
+Pass `"aic"` (Akaike), `"bic"` (Bayesian), or `"hq"` (Hannan–Quinn) to minimise that
+criterion via ordinary least squares (OLS). Impulso evaluates lags 1 to `max_lags`
+(default 12) on the same last `T - max_lags` rows so scores remain comparable:
 
 ```python
 spec = VAR(lags="bic", prior="minnesota")
 ```
 
-You can cap the search range:
+Set `max_lags` to bound the search (valid only when `lags` is a criterion string):
 
 ```python
 spec = VAR(lags="aic", max_lags=12, prior="minnesota")
@@ -28,7 +31,7 @@ spec = VAR(lags="aic", max_lags=12, prior="minnesota")
 
 ## Inspecting the criteria table
 
-Use `select_lag_order` directly to see all criteria values:
+Call `select_lag_order` directly to inspect all three criteria before fitting:
 
 ```python
 from impulso import select_lag_order

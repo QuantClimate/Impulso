@@ -30,13 +30,12 @@ import os
 ci = os.environ.get("IMPULSO_DOCS_CI") == "1"
 
 # %% [markdown]
-# Every Bayesian VAR in Impulso ships with `prior="minnesota"` switched on by default. This
-# tutorial explains what that default is doing to your model: the arithmetic behind it, the
-# three numbers you can turn, and what each one costs you.
-#
-# It assumes you know what a VAR is and have seen a normal distribution. It does *not*
-# assume you have met a Minnesota prior before. If you want the compressed reference version
-# instead, read the [Minnesota prior explanation](../explanation/minnesota-prior.md).
+# Every Bayesian **vector autoregression** (VAR) in Impulso uses `prior="minnesota"` by
+# default. A VAR predicts each time series linearly from past values of every series in the
+# system; the Minnesota prior shrinks those lag coefficients towards a random-walk benchmark
+# using three hyperparameters (`tightness`, `decay`, and `cross_shrinkage`) plus automatic
+# cross-variable scaling. For a concise reference, see the
+# [Minnesota prior explanation](../explanation/minnesota-prior.md).
 
 # %%
 import matplotlib.pyplot as plt
@@ -53,15 +52,14 @@ plotting.use_ledger_style()
 # ## The problem: a VAR runs out of data fast
 #
 # A VAR with $n$ variables and $p$ lags has $n^2 p$ slope coefficients plus $n$ intercepts.
-# The quadratic term is the trouble. Adding one variable to a 5-variable VAR(4) adds 44 slope
-# coefficients, not 4. Meanwhile the sample gives you $nT$ numbers to estimate them from,
-# which grows only linearly.
+# Because this count grows quadratically in $n$, adding a sixth variable to a 5-variable
+# VAR(4) raises the slope count from 100 to 144 (an extra 44 parameters), whereas a sample of
+# length $T$ supplies $nT$ observations, growing linearly in $n$.
 #
-# {numref}`minnesota-parameter-count` plots both sides for a quarterly sample of $T = 200$,
-# roughly fifty years of data — about as long a macroeconomic series as you will ever be
-# handed.
+# {numref}`minnesota-parameter-count` compares both counts for a 200-quarter (50-year) sample,
+# near the upper limit of post-war macroeconomic series.
 
-# %% mystnb={"figure": {"caption": "Free VAR coefficients against available data points for a sample of $T = 200$. The parameter count grows quadratically in the number of variables; the data does not.", "name": "minnesota-parameter-count"}, "image": {"alt": "Log-scale line chart: VAR coefficient counts grow quadratically with the number of variables while available data points grow only linearly."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Free VAR coefficients ($n^2 p + n$) against available observations ($nT$) for $T = 200$. Coefficient counts grow quadratically in $n$, whereas observations grow linearly.", "name": "minnesota-parameter-count"}, "image": {"alt": "Log-scale line chart: VAR coefficient counts grow quadratically with the number of variables while available observations grow linearly."}} tags=["remove-input"]
 n_grid = np.arange(2, 13)
 T_ref = 200
 
@@ -88,46 +86,46 @@ plotting.serif_title("Parameters grow quadratically, data does not", ax)
 _ = plotting.legend_right(ax)
 
 # %% [markdown]
-# An 8-variable VAR(8) has 520 coefficients against 1,600 data points. Ordinary least
-# squares will happily fit it, and the fit will be mostly noise: the estimates have enormous
-# sampling variance, and the implied dynamics are frequently explosive. This is the *curse of
-# dimensionality* that {cite:t}`sims1980` flagged in the paper that introduced VARs to
-# macroeconomics, and it is the reason {cite:t}`doan1984` and {cite:t}`litterman1986` — then
-# at the Federal Reserve Bank of Minneapolis and the University of Minnesota — proposed
-# fixing it with a prior rather than with more data.
+# An 8-variable VAR(8) contains 520 coefficients against 1,600 observations (3.1 observations
+# per parameter). Ordinary least squares (OLS) overfits that sample, inflating sampling
+# variance and often producing explosive dynamics. {cite:t}`sims1980` flagged this *curse of
+# dimensionality* when introducing VARs to macroeconomics, and {cite:t}`doan1984` and
+# {cite:t}`litterman1986` (at the Federal Reserve Bank of Minneapolis and the University of
+# Minnesota) countered it with a shrinkage prior.
 #
 # ## The idea: start from a random walk
 #
-# Write the VAR in the form Impulso estimates:
+# Impulso estimates the reduced-form VAR
 #
 # $$
 # y_t = c + \sum_{l=1}^{p} A_l\, y_{t-l} + u_t,
 # \qquad u_t \sim \mathcal{N}(0, \Sigma)
 # $$ (eq-minnesota-var)
 #
-# where $y_t \in \mathbb{R}^n$ and each $A_l$ is $n \times n$. Stack the lag matrices
-# side by side into the single coefficient matrix Impulso samples,
+# where $y_t \in \mathbb{R}^n$, $c \in \mathbb{R}^n$ is the intercept vector, each $A_l$ is an
+# $n \times n$ lag matrix, and $u_t$ is a Gaussian innovation with covariance $\Sigma$.
+# Stacking the lag matrices side by side forms the coefficient matrix Impulso samples,
 #
 # $$
 # B = \begin{bmatrix} A_1 & A_2 & \cdots & A_p \end{bmatrix} \in \mathbb{R}^{n \times np},
 # $$ (eq-minnesota-stack)
 #
-# and write $\beta_{ij}^{(l)}$ for the entry of $A_l$ in row $i$, column $j$: the response of
-# variable $i$ to lag $l$ of variable $j$.
+# with $\beta_{ij}^{(l)}$ denoting row $i$, column $j$ of $A_l$: the effect of variable $j$ at
+# lag $l$ on variable $i$.
 #
-# The Minnesota prior is a normal distribution on every one of these entries, treated as
-# independent:
+# The Minnesota prior places an independent normal distribution on each entry:
 #
 # $$
 # \beta_{ij}^{(l)} \sim \mathcal{N}\!\left( m_{ij}^{(l)},\; \big(s_{ij}^{(l)}\big)^2 \right).
 # $$ (eq-minnesota-normal)
 #
-# All the content is in how $m$ and $s$ are chosen. The mean encodes a *guess*; the standard
-# deviation encodes *how strongly you hold it*.
+# The mean $m_{ij}^{(l)}$ sets a baseline guess, and the standard deviation $s_{ij}^{(l)}$
+# sets how tightly the prior pulls estimates towards it.
 #
 # ### The mean: each series is a random walk
 #
-# The guess is that every variable is a random walk and nothing predicts anything else:
+# The baseline guess treats every variable as an independent random walk, with zero predictive
+# power across variables or beyond lag 1:
 #
 # $$
 # m_{ij}^{(l)} =
@@ -137,27 +135,27 @@ _ = plotting.legend_right(ax)
 # \end{cases}
 # $$ (eq-minnesota-mean)
 #
-# So $A_1$ has ones on its diagonal, and every other coefficient in the model is centred at
-# zero. Two things motivate this. Macroeconomic levels — output, prices, employment — really
-# are close to unit-root processes, and a random walk is a famously hard forecast to beat at
-# short horizons. And it is a *safe* default: shrinking toward it removes cross-variable
-# dynamics rather than inventing them, so the prior can only cost you predictability you had
-# real evidence for.
+# Thus $A_1$ has ones on its diagonal and zeros off it, while every higher lag matrix
+# $A_2, \dots, A_p$ has prior mean zero. Macroeconomic levels (output, prices, and employment)
+# behave close to unit-root processes ($y_{i,t} = y_{i,t-1} + u_{i,t}$, where shocks persist
+# permanently rather than reverting to a fixed mean), making a random walk a strong
+# short-horizon forecast benchmark. Shrinking towards independent random walks also suppresses
+# spurious cross-variable dynamics unless the data support them.
 #
 # :::{admonition} Working with growth rates or anomalies?
 # :class: note
-# The random-walk mean is a statement about *levels*. If you have already differenced,
-# de-meaned, or standardised your series, a prior mean of one on the own first lag is too
-# persistent — the honest centre is closer to zero. You can still use `MinnesotaPrior`, but
-# the shrinkage target is then working against you rather than for you. Write a custom prior
-# with a zero mean instead (see [Writing a Custom Prior](../how-to/custom-priors.md)); it is a
-# ten-line class.
+# The random-walk mean applies to series in *levels*. For differenced, demeaned, or
+# standardised series (inflation, GDP growth, or temperature anomalies), a prior mean of 1 on
+# the own first lag assumes too much persistence; the appropriate centre lies near 0.
+# `MinnesotaPrior` still runs, but its shrinkage target pulls estimates towards unit-root
+# persistence. Write a zero-mean custom prior instead (see
+# [Writing a Custom Prior](../how-to/custom-priors.md)).
 # :::
 #
-# ### The standard deviation: three knobs
+# ### The standard deviation: four factors
 #
-# The prior mean above is deliberately naive. What stops it from dominating the data is the
-# standard deviation, and this is where the tuning happens:
+# The prior standard deviation governs how far the data can pull estimates away from the
+# random-walk centre:
 #
 # $$
 # s_{ij}^{(l)} = \underbrace{\lambda}_{\text{tightness}} \times
@@ -168,26 +166,24 @@ _ = plotting.legend_right(ax)
 # d(l) = \begin{cases} 1/l & \texttt{"harmonic"} \\ 1/l^{2} & \texttt{"geometric"}. \end{cases}
 # $$ (eq-minnesota-sd)
 #
-# Read the four factors as four separate beliefs:
+# Each factor encodes one assumption:
 #
-# | Factor | Argument | Default | The belief it encodes |
-# |--------|----------|---------|-----------------------|
-# | $\lambda$ | `tightness` | `0.1` | How far *any* coefficient may stray from its prior mean. $\lambda \to 0$ freezes the model at the random walk; $\lambda \to \infty$ recovers OLS. |
-# | $d(l)$ | `decay` | `"harmonic"` | Distant lags matter less than recent ones, so they get shrunk harder. |
-# | $\kappa$ | `cross_shrinkage` | `0.5` | A variable's own history is more informative about it than other variables' histories. $\kappa = 0$ forbids cross-variable dynamics entirely; $\kappa = 1$ treats own and cross lags alike. |
-# | $\sigma_i / \sigma_j$ | `sigma` (a `build_priors` argument, not a `MinnesotaPrior` field) | `ar1_residual_sd(data.endog)` | A coefficient converts variable $j$'s units into variable $i$'s, so its prior should too. $\sigma_i/\sigma_j = 1$ on own lags ($i=j$); always on, no opt-out. |
+# | Factor | Argument | Default | Assumption |
+# |--------|----------|---------|------------|
+# | $\lambda$ | `tightness` | `0.1` | Overall distance any coefficient may move from its prior mean. As $\lambda \to 0$, the model collapses to a random walk; as $\lambda \to \infty$, it recovers OLS. |
+# | $d(l)$ | `decay` | `"harmonic"` | Distant lags carry less weight than recent lags and shrink more tightly towards zero. |
+# | $\kappa$ | `cross_shrinkage` | `0.5` | A variable's own past predicts it better than other variables' histories. Setting $\kappa = 0$ eliminates cross-variable dynamics; $\kappa = 1$ weights own and cross lags equally. |
+# | $\sigma_i / \sigma_j$ | `sigma` (keyword argument to `build_priors`) | `ar1_residual_sd(data.endog)` | Rescales each cross-lag prior to match the units of variables $i$ and $j$. Equals 1 on own lags ($i = j$) and stays active in every fit. |
 #
-# That is the whole prior. `MinnesotaPrior.build_priors(n_vars, n_lags, sigma)` returns
-# exactly {eq}`eq-minnesota-mean` and {eq}`eq-minnesota-sd` as two arrays, `B_mu` and
-# `B_sigma`, which `VAR.fit` hands straight to PyMC as the mean and standard deviation of
-# a normal prior on `B`. `sigma` is required and keyword-only — `VAR.fit` computes it via
-# `ar1_residual_sd(data.endog)`, the same per-variable AR(1) residual standard deviation
-# the conjugate `NIWPrior` already keys its own lag-coefficient prior off of.
+# `MinnesotaPrior.build_priors(n_vars, n_lags, sigma=...)` evaluates {eq}`eq-minnesota-mean`
+# and {eq}`eq-minnesota-sd` into `B_mu` and `B_sigma`, which `VAR.fit` passes to PyMC as the
+# normal prior on `B`. The keyword-only `sigma` vector holds each variable's AR(1) residual
+# standard deviation (from regressing each series on its own first lag), which `VAR.fit`
+# computes automatically via `ar1_residual_sd(data.endog)`.
 #
-# To isolate the other three knobs from this one, every direct `build_priors` call in the
-# rest of this tutorial passes `sigma=np.ones(n_vars)` — a flat scale, so $\sigma_i/\sigma_j
-# = 1$ everywhere and the numbers below read exactly as they would have before this factor
-# existed. The table just below shows what changes once `sigma` is not flat.
+# To isolate `tightness`, `decay`, and `cross_shrinkage`, later direct `build_priors` calls
+# (outside the next scale comparison) pass `sigma=np.ones(n_vars)`, fixing
+# $\sigma_i / \sigma_j = 1$.
 
 # %%
 prior = MinnesotaPrior()  # tightness=0.1, decay="harmonic", cross_shrinkage=0.5
@@ -197,9 +193,10 @@ params = prior.build_priors(n_vars=3, n_lags=4, sigma=np.ones(3))
 # %% [markdown]
 # ### The cross-variable scale in practice
 #
-# `sigma=np.ones(3)` above hides the fourth factor entirely — every ratio is 1. Give
-# `build_priors` a `sigma` that actually varies across variables and the cross-lag entries
-# move while the own-lag entries do not, exactly as {eq}`eq-minnesota-sd` promises.
+# Passing `sigma=np.ones(3)` fixes every ratio $\sigma_i / \sigma_j$ at 1. When variable
+# scales differ (here variable 1 has 50 times the residual standard deviation of variable 0),
+# cross-lag prior standard deviations rescale while own-lag entries stay unchanged, following
+# {eq}`eq-minnesota-sd`.
 
 # %%
 sigma_flat = np.array([1.0, 1.0])
@@ -217,24 +214,21 @@ pd.DataFrame(
 ).set_index("coefficient").round(4)
 
 # %% [markdown]
-# The own-lag rows are identical in both columns — $\sigma_i/\sigma_j = 1$ whenever $i = j$,
-# whatever `sigma` is. The cross-lag rows move in opposite directions: coefficient $(0, 1)$,
-# which converts a one-unit move in the *large*-scale variable 1 into an effect on the
-# *small*-scale variable 0, gets a much tighter prior ($\sigma_0/\sigma_1 = 1/50$); coefficient
-# $(1, 0)$, converting the small-scale variable's move into an effect on the large-scale one,
-# gets a much looser one ($\sigma_1/\sigma_0 = 50$). Under `sigma=[1, 1]` both cross-lag rows
-# were identical at 0.05 — the pre-ADR-0015 behaviour, correct only when both variables
-# happen to share a scale.
+# Both own-lag standard deviations remain 0.1 because $\sigma_i / \sigma_j = 1$ whenever
+# $i = j$. The cross-lag standard deviations move in opposite directions from their equal-scale
+# value of 0.05: coefficient $(0, 1)$, mapping a one-unit move in large-scale variable 1 onto
+# small-scale variable 0, shrinks 50-fold to 0.001 ($\sigma_0 / \sigma_1 = 1/50$), whereas
+# coefficient $(1, 0)$ widens 50-fold to 2.5 ($\sigma_1 / \sigma_0 = 50$). Equal cross-lag
+# priors of 0.05 apply only when both series share the same units.
 
 # %% [markdown]
 # ## Seeing the prior
 #
-# Those two $3 \times 12$ arrays *are* the prior, so plotting them is the most direct way to
-# understand it. Rows are equations (which variable is being explained); columns run over the
-# 12 regressors in lag-major order — all three variables at lag 1, then all three at lag 2,
-# and so on.
+# {numref}`minnesota-heatmaps` plots `B_mu` and `B_sigma` ($3 \times 12$) for a 3-variable
+# VAR(4). Rows correspond to equations (`gdp`, `infl`, and `rate`); columns list the 12
+# regressors in lag-major order: all three variables at lag 1, then lag 2, through lag 4.
 
-# %% mystnb={"figure": {"caption": "The default Minnesota prior for a 3-variable VAR(4), shown as the two arrays Impulso actually passes to PyMC. Left: prior means — ones on the own first lag, zero everywhere else. Right: prior standard deviations — brightest on own recent lags, dark on distant cross lags.", "name": "minnesota-heatmaps"}, "image": {"alt": "Two heatmaps of the Minnesota prior arrays: means are one on own first lags and zero elsewhere; standard deviations fade with lag and cross-variable distance."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Default Minnesota prior arrays for a 3-variable VAR(4) with unit scale (`sigma=np.ones(3)`). Left: prior means, equal to 1 on own first lags and 0 elsewhere. Right: prior standard deviations, largest on own first lags (0.10) and smallest on lag-4 cross terms (0.0125).", "name": "minnesota-heatmaps"}, "image": {"alt": "Two heatmaps of the Minnesota prior arrays: means are 1 on own first lags and 0 elsewhere; standard deviations decline with lag order and cross-variable terms."}} tags=["remove-input"]
 names = ["gdp", "infl", "rate"]
 col_labels = [f"{names[c % 3]}\nL{c // 3 + 1}" for c in range(12)]
 
@@ -266,20 +260,20 @@ for ax, key, title, cmap in [
     fig.colorbar(im, ax=ax, fraction=0.025)
 
 # %% [markdown]
-# The left panel is the random walk: a one wherever a variable meets its own first lag,
-# zero everywhere else. The right panel is where the tuning lives. The largest prior standard
-# deviation anywhere in the model is 0.10, on the own first lags — a coefficient the data
-# must fight for even in the most permissive corner of the prior. By lag 4 the own-lag
-# standard deviation is 0.025 and the cross-lag standard deviation is 0.0125, which is
-# effectively a hard zero.
+# The left panel encodes the random-walk centre (1 on own first lags, 0 elsewhere), and the
+# right panel governs shrinkage. Even on own first lags, the largest prior standard deviation
+# is 0.10, so the data must move every coefficient away from its prior centre. By lag 4, the
+# standard deviation drops to 0.025 on own lags and 0.0125 on cross lags, pinning distant
+# effects near zero.
 #
 # ### How fast the lags die out
 #
-# The `decay` argument controls the slope of that decline. Harmonic decay ($1/l$) is gentle
-# enough to leave seasonal or long-cycle dynamics some room; geometric decay ($1/l^2$) all
-# but deletes anything past the second lag.
+# The `decay` argument sets that rate of decline ({numref}`minnesota-decay`). Harmonic decay
+# ($1/l$) leaves room for seasonal or multi-quarter dynamics, whereas geometric decay ($1/l^2$)
+# compresses lags beyond 2 close to zero: at lag 8, harmonic decay yields an own-lag standard
+# deviation of 0.0125, 8 times wider than geometric decay's 0.0016.
 
-# %% mystnb={"figure": {"caption": "Prior standard deviation by lag, read out of `build_priors` for an 8-lag model. Geometric decay reaches near-zero by lag 3; harmonic decay leaves distant lags an order of magnitude more room.", "name": "minnesota-decay"}, "image": {"alt": "Log-scale plot of prior standard deviation by lag: geometric decay hits near zero by lag 3; harmonic decay leaves distant lags an order of magnitude more room."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Prior standard deviation by lag for an 8-lag VAR at $\\lambda = 0.1$ and $\\kappa = 0.5$. Geometric decay ($1/l^2$) shrinks the own-lag standard deviation to 0.011 by lag 3 and 0.0016 by lag 8; harmonic decay ($1/l$) stays 8 times wider at lag 8 (0.0125).", "name": "minnesota-decay"}, "image": {"alt": "Log-scale plot of prior standard deviation by lag: geometric decay shrinks the own-lag standard deviation to 0.011 by lag 3 and 0.0016 by lag 8, whereas harmonic decay stays 8 times wider at lag 8."}} tags=["remove-input"]
 lags = np.arange(1, 9)
 fig, ax = plt.subplots(figsize=(6.5, 4))
 for decay, style in [("harmonic", "-"), ("geometric", "--")]:
@@ -309,19 +303,19 @@ plotting.serif_title(r"Lag decay at $\lambda = 0.1$, $\kappa = 0.5$", ax)
 _ = plotting.legend_right(ax)
 
 # %% [markdown]
-# The constant vertical gap between the accent and muted curves is `cross_shrinkage`: a factor of
-# $\kappa = 0.5$ applied uniformly across lags. A small value such as
-# `cross_shrinkage=1e-3` collapses the muted curves towards zero and turns the VAR into nearly $n$
-# independent autoregressions —
-# useful as a forecasting benchmark, useless for structural work, since a variable that cannot
-# respond to another variable's lags has no dynamic transmission to identify.
+# The constant vertical gap between the own-lag and cross-lag curves on the log scale is the
+# cross-shrinkage factor $\kappa = 0.5$. Setting `cross_shrinkage=1e-3` collapses the cross-lag
+# curves towards zero, reducing the VAR to $n$ nearly independent univariate autoregressions.
+# That specification works as a forecasting benchmark, yet prevents structural analysis
+# (tracing how a shock to one variable transmits to others) by suppressing cross-variable
+# links.
 #
 # ### What the prior looks like as a distribution
 #
-# {numref}`minnesota-densities` draws the same information as densities, which is how the
-# sampler sees it. Each curve is the prior on a single coefficient before any data arrives.
+# {numref}`minnesota-densities` plots these priors as probability densities for two first-lag
+# coefficients before any data enter the likelihood.
 
-# %% mystnb={"figure": {"caption": "Prior densities on two representative coefficients at three tightness settings. Left: the own first-lag coefficient, centred on the random walk. Right: a cross-variable first-lag coefficient, centred on zero and additionally shrunk by $\\kappa = 0.5$. The vertical scales are independent — compare the widths.", "name": "minnesota-densities"}, "image": {"alt": "Prior density curves for an own first-lag and a cross first-lag coefficient at three tightness settings: smaller tightness gives visibly narrower distributions."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Prior densities on two first-lag coefficients across three tightness settings. Left: own first-lag coefficient, centred at 1. Right: cross-variable first-lag coefficient, centred at 0 and scaled by $\\kappa = 0.5$. Vertical scales differ across panels; compare horizontal widths.", "name": "minnesota-densities"}, "image": {"alt": "Prior density curves for an own first-lag and a cross first-lag coefficient at three tightness settings: smaller tightness yields narrower distributions."}} tags=["remove-input"]
 grid = np.linspace(-1.0, 2.0, 800)
 
 
@@ -345,21 +339,21 @@ for ax in axes:
 # Panels use independent vertical scales; compare the widths, not the heights.
 
 # %% [markdown]
-# At $\lambda = 0.05$ the own first-lag coefficient is confined to roughly $[0.85, 1.15]$
-# before the data speaks. At $\lambda = 0.5$ that same coefficient ranges over $[0, 2]$ and
-# the prior has essentially stopped constraining anything.
+# At $\lambda = 0.05$, 95% of prior mass on the own first lag lies within $[0.90, 1.10]$ (and
+# 99.7% within $[0.85, 1.15]$). At $\lambda = 0.5$, the 95% prior interval widens to $[0, 2]$,
+# imposing little constraint on the data.
 #
 # ## What the prior believes about the *world*
 #
-# Densities on individual coefficients are hard to price. What matters is the dynamics those
-# coefficients imply, and you can look at that directly by drawing $B$ from the prior and
-# simulating the system forward. This is a **prior predictive check**, and it costs nothing:
-# no sampler, no data, just the prior arrays and some linear algebra.
+# Marginal densities on single coefficients are hard to judge in isolation. To see the dynamics
+# they imply, draw $B$ from the prior and simulate the system forward. This **prior predictive
+# check** requires neither data nor an MCMC sampler.
 #
-# The summary statistic to watch is the **spectral radius**: the largest eigenvalue modulus of
-# the VAR's companion matrix. Below one, shocks decay and the system is stationary. Above one,
-# shocks compound and the system explodes. Each prior draw of $B$ gives us one of these
-# numbers.
+# The key diagnostic is the **spectral radius**: the largest eigenvalue modulus of the VAR's
+# **companion matrix** (the $np \times np$ block matrix rewriting a $p$-lag VAR as a 1-lag
+# system). Below 1, shocks decay and the system is stationary; above 1, shocks compound and
+# paths explode. Below, we draw 400 matrices for a 3-variable VAR(4) at
+# $\lambda \in \{0.05, 0.2, 1.0\}$ and compute each draw's spectral radius.
 
 # %%
 def companion_matrix(B: np.ndarray, n_vars: int, n_lags: int) -> np.ndarray:
@@ -407,20 +401,18 @@ pd.DataFrame(
 ).set_index("tightness")
 
 # %% [markdown]
-# Notice where the mass sits. At every tightness the *median* radius is at or just above one,
-# because the prior mean {eq}`eq-minnesota-mean` is a random walk and a random walk has
-# spectral radius exactly one. The Minnesota prior is deliberately parked on the boundary of
-# stationarity — it is not a stationarity prior, and it never claims to be.
+# At every tightness setting, the median spectral radius exceeds 1 because the prior mean
+# {eq}`eq-minnesota-mean` has spectral radius 1, placing the prior on the unit-root boundary
+# rather than inside the strictly stationary region.
 #
-# Nor is a bare stability count the right diagnostic here: the largest of several near-unit
-# eigenvalues is biased upward, so most draws come out technically explosive even at tiny
-# $\lambda$. What matters is *by how much*. At $\lambda = 0.05$ only about an eighth of draws
-# exceed a radius of 1.10 — these are near-unit-root systems, which is what macroeconomic
-# levels look like. At $\lambda = 1.0$ the median draw has radius 1.9, meaning a shock roughly
-# doubles every period. {numref}`minnesota-prior-predictive` shows what that difference means
-# for simulated data.
+# Because the maximum of three perturbed unit eigenvalues is biased upward, 89% of draws at
+# $\lambda = 0.05$ exceed 1.0; what matters is how far above 1 they land. At $\lambda = 0.05$,
+# only 13% of draws (53 of 400) exceed radius 1.10, producing near-unit-root dynamics that
+# resemble macroeconomic levels. At $\lambda = 1.0$, 95% exceed 1.10 and the median radius
+# reaches 1.91, so shocks nearly double each period. {numref}`minnesota-prior-predictive`
+# simulates 15 paths from each prior.
 
-# %% mystnb={"figure": {"caption": "Prior predictive paths for the first variable of a 3-variable VAR(4), 15 draws per panel, 120 periods each. Accent paths come from draws with spectral radius below 1.1 (near-unit-root); muted paths from more explosive draws, most of which leave the frame within a few periods. Tight shrinkage implies plausible macroeconomic series; loose shrinkage implies almost nothing that resembles data.", "name": "minnesota-prior-predictive"}, "image": {"alt": "Simulated prior predictive paths at three tightness settings: tight priors give plausible wandering series while loose priors produce mostly explosive paths."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Prior predictive paths for the first variable of a 3-variable VAR(4), showing 15 draws of 120 periods per panel. Dark red curves come from draws with spectral radius below 1.1; grey curves come from draws above 1.1, which exit the $[-40, 40]$ vertical window (all 15 draws exit within 20 periods at $\\lambda = 1.0$).", "name": "minnesota-prior-predictive"}, "image": {"alt": "Simulated prior predictive paths across three tightness settings: tight shrinkage yields persistent wandering series, whereas loose shrinkage produces explosive paths that exit the frame within 20 periods."}} tags=["remove-input"]
 fig, axes = plt.subplots(1, 3, figsize=(11, 3.4), sharey=True)
 sim_rng = np.random.default_rng(7)
 for ax, lam in zip(axes, lambdas, strict=True):
@@ -445,23 +437,23 @@ for ax, lam in zip(axes, lambdas, strict=True):
 _ = axes[0].set_ylabel("simulated $y_{1,t}$")
 
 # %% [markdown]
-# This is the argument for shrinkage stated in the units you care about. A loose prior is not
-# "letting the data decide" — it is asserting, before seeing anything, that the economy
-# probably detonates, and the likelihood then has to spend the sample arguing it back down.
-# Tightening $\lambda$ concentrates prior mass on the wandering, highly persistent behaviour
-# that real macroeconomic levels actually exhibit.
+# Simulated trajectories show that shrinkage is a substantive prior assumption. A loose prior
+# ($\lambda = 1.0$) places 95% of its probability mass on explosive economies, forcing the
+# likelihood to spend finite sample information pulling estimates back towards stability.
+# Tightening $\lambda$ concentrates prior mass on the persistent, wandering trajectories seen
+# in macroeconomic levels.
 #
 # ## What the prior does to the posterior
 #
-# Prior predictive plausibility is necessary, not sufficient. The tightest prior is always the
-# most plausible-looking, and it is also useless — set $\lambda$ small enough and you get back
-# your random walk regardless of what the data says. The real question is the bias–variance
-# trade-off, so let us measure it.
+# Prior predictive plausibility alone cannot choose $\lambda$: an arbitrarily small $\lambda$
+# returns the random walk regardless of the data. Choosing $\lambda$ balances bias against
+# variance.
 #
-# We simulate a 3-variable VAR(1) — persistent, as macroeconomic levels are, with a spectral
-# radius of 0.89 — then deliberately fit a VAR(4), three times more lags than the truth. This
-# is the realistic situation: you do not know $p$, so you pick generously and rely on the
-# prior to switch off what is not there.
+# To measure that trade-off, we simulate a persistent 3-variable VAR(1) (spectral radius 0.89,
+# mimicking macroeconomic levels) and fit an overparameterised VAR(4) with three extra lags
+# (36 lag coefficients and 3 intercepts, including 27 zero coefficients at lags 2–4). This
+# mirrors practice, where the true lag order $p$ is unknown and the prior must shrink
+# superfluous lags towards zero.
 
 # %%
 TRUE_A = np.array([
@@ -486,9 +478,9 @@ B_true = np.zeros((3, 3 * FIT_LAGS))
 B_true[:, :3] = TRUE_A
 
 # %% [markdown]
-# With only 100 training observations and 39 coefficients to place, this is exactly the
-# regime the Minnesota prior was built for. We fit the same model at six tightness values
-# spanning "almost a random walk" to "almost OLS".
+# Estimating 39 parameters from 100 quarterly observations (300 data points) puts the model
+# where OLS overfits. We fit the VAR(4) across six tightness values from $\lambda = 0.02$
+# (near random walk) to $\lambda = 2.0$ (near OLS).
 
 # %%
 TIGHTNESS_GRID = [0.02, 0.05, 0.1, 0.25, 0.5, 2.0]
@@ -506,11 +498,12 @@ for lam in TIGHTNESS_GRID:
     )
 
 # %% [markdown]
-# Two things get measured. **Coefficient error** is the root mean squared distance between the
-# posterior mean of $B$ and the truth — available only because we simulated the data.
-# **One-step forecast error** is the honest out-of-sample version: using each fitted model's
-# posterior mean, predict every one of the 60 held-out periods from its actual predecessors
-# and compare against what happened.
+# We score each fit on two root mean squared error (RMSE) criteria:
+#
+# - **Coefficient RMSE:** distance between the posterior mean of $B$ and `B_true`, observable
+#   because we simulated the data.
+# - **One-step forecast RMSE:** out-of-sample error across the 61 held-out periods
+#   (`y[100:]`), predicting each quarter from realised predecessors using the posterior mean.
 
 # %%
 def one_step_rmse(B: np.ndarray, c: np.ndarray) -> float:
@@ -533,7 +526,7 @@ scores = pd.DataFrame(
 ).set_index("tightness")
 scores.round(4)
 
-# %% mystnb={"figure": {"caption": "Left: both error measures against tightness, each normalised by its own minimum so the two curves share an axis. Right: posterior means of the four largest true coefficients as tightness varies, with the true values as dotted lines. Loose priors overshoot the truth; very tight priors pin every coefficient to the random walk.", "name": "minnesota-bias-variance"}, "image": {"alt": "U-shaped error curves show very tight and very loose priors both hurt, alongside posterior coefficients pulled toward the random walk as tightness falls."}} tags=["remove-input"]
+# %% mystnb={"figure": {"caption": "Left: coefficient RMSE and one-step forecast RMSE against tightness $\\lambda$, each divided by its grid minimum. Right: posterior means of the four largest true coefficients across $\\lambda$, with true values as dotted lines. Loose priors overshoot the truth; tight priors pull every coefficient towards the random walk.", "name": "minnesota-bias-variance"}, "image": {"alt": "Two-panel figure. Left: U-shaped relative RMSE curves show that tight and loose priors both increase error. Right: posterior mean coefficients move towards the random-walk centre as tightness falls."}} tags=["remove-input"]
 fig, axes = plt.subplots(1, 2, figsize=(11, 4))
 
 for col, colour, marker in [
@@ -573,75 +566,69 @@ plotting.serif_title("Shrinkage pulls toward the random walk", axes[1], fontsize
 _ = axes[1].legend()
 
 # %% [markdown]
-# Both error curves are U-shaped, and that is the whole story in one picture. Move left and
-# the prior overwhelms the data: at $\lambda = 0.02$ every own-lag coefficient is pinned near
-# 0.98 and every cross-lag coefficient near zero, whatever the sample says, so the model is
-# *biased*. Move right and the prior stops doing anything: the estimates chase noise across 39
-# coefficients fitted on 100 observations, so the model is *high-variance*. Both ends are
-# clearly worse than the middle.
+# Both curves in {numref}`minnesota-bias-variance` are U-shaped. At the left ($\lambda = 0.02$),
+# the prior dominates the sample, pinning own first-lag coefficients near 0.98 and other lag
+# coefficients near 0 (high bias). At the right ($\lambda = 2.0$), the prior relaxes and the
+# 39 estimates chase sampling noise in 100 observations (high variance).
 #
-# On this grid the minimum sits at $\lambda = 0.25$ rather than at the 0.1 default — but look
-# at how flat the bottom of the curve is. Anything from 0.1 to 0.5 lands within two percent of
-# the best forecast score available, whereas $\lambda = 0.02$ costs seven percent, and the
-# coefficient error runs from about 1.9x the best at $\lambda = 0.02$ to about 2.4x at
-# $\lambda = 2.0$ — worse at both extremes, but not symmetrically so. The lesson is not that
-# 0.25 is the right number. It is that the decision worth making is an *order of magnitude*,
-# and that the flat region is wide enough that a sensible default will not embarrass you.
+# The grid minimum sits at $\lambda = 0.25$ rather than the default 0.1, yet the trough is
+# broad. Every setting from $\lambda = 0.1$ to $\lambda = 0.5$ lands within 2% of the best
+# one-step forecast RMSE, whereas $\lambda = 0.02$ raises forecast error by 7%. Coefficient
+# RMSE grows asymmetrically at the extremes, reaching roughly 1.9 times the grid minimum at
+# $\lambda = 0.02$ and 2.4 times at $\lambda = 2.0$. Tuning tightness therefore means picking
+# the right order of magnitude; across that broad trough, the 0.1 default matches the grid
+# optimum closely.
 #
-# Two honest caveats. The right panel shows shrinkage working *against* the truth for
-# `rate on infl(-1)`: its prior mean is 0 but its true value is 0.2, so every step toward a
-# tighter prior biases it down. That is the deal you are taking — you accept bias on the
-# handful of coefficients that are real to buy variance reduction on the many that are not.
-# And the forecast curve is much flatter than the coefficient curve — the loose end barely
-# hurts it at all — because one-step-ahead forecasts are dominated by the own first lag, the
-# one coefficient the prior is *least* wrong about. The 27 badly estimated lag-2-to-4
-# coefficients hardly move a one-step forecast, which is why the coefficient panel is the
-# sharper diagnostic. Shrinkage pays far more at longer horizons and in structural work, where
-# those distant lags actually get used.
+# Two caveats apply. First, the right panel shows shrinkage pulling `rate on infl(-1)` from
+# its true value of 0.2 towards its prior mean of 0; tighter priors trade bias on the 9
+# non-zero lag-1 coefficients for lower variance across the 27 zero coefficients at lags 2–4.
+# Second, the forecast RMSE curve stays flatter at the loose end than coefficient RMSE because
+# one-step predictions depend mainly on own first lags, where the random-walk prior is closest
+# to the truth. Noisy estimates of the 27 distant lag coefficients barely move one-step errors,
+# making coefficient RMSE the sharper diagnostic here; shrinkage pays larger dividends in
+# multi-step forecasting and structural analysis, where higher lags compound across horizons.
 #
 # ## Choosing the settings
 #
 # | Situation | Suggested starting point |
 # |-----------|--------------------------|
-# | Small system (2–4 variables), long sample | `tightness=0.2`, `cross_shrinkage=0.5` — you can afford to let the data speak |
-# | Standard macro VAR (5–8 variables) | The defaults: `tightness=0.1`, `decay="harmonic"`, `cross_shrinkage=0.5` |
-# | Large system (10+ variables) | `tightness=0.05` or lower — {cite:t}`giannoneLenzaPrimiceri2015` show optimal tightness falls as $n$ grows |
-# | Many lags on monthly or weekly data | `decay="geometric"` to kill distant lags, or `decay="harmonic"` if you expect seasonality |
-# | Forecasting benchmark | `cross_shrinkage=1e-3` — close to independent AR($p$) models |
+# | Small system (2–4 variables), long sample | `tightness=0.2`, `cross_shrinkage=0.5` (looser shrinkage lets the sample carry more weight) |
+# | Standard macroeconomic VAR (5–8 variables) | Impulso defaults: `tightness=0.1`, `decay="harmonic"`, `cross_shrinkage=0.5` |
+# | Large system (10+ variables) | `tightness=0.05` or lower ({cite:t}`giannoneLenzaPrimiceri2015` show that optimal tightness falls as $n$ grows) |
+# | Long lag orders (12+ lags on monthly or weekly data) | `decay="geometric"` to suppress distant lags, or `decay="harmonic"` when seasonal dynamics matter |
+# | Univariate forecasting benchmark | `cross_shrinkage=1e-3` (approximates independent AR($p$) models) |
 #
-# Rather than trusting a table, fit two or three tightness values and compare. The prior
-# predictive check above costs nothing and rules out the obviously bad end of the range; the
-# held-out comparison settles the rest.
+# Treat this table as a starting point: fit two or three values of `tightness` and compare.
+# Prior predictive checks rule out explosive settings, and held-out forecasts select among the
+# rest.
 #
 # :::{admonition} `MinnesotaPrior` rescales by variable automatically
 # :class: note
-# The cross-variable scale factor in {eq}`eq-minnesota-sd`, $\sigma_i / \sigma_j$, is always
-# on (ADR-0015). `VAR.fit` computes `sigma` for you via `ar1_residual_sd(data.endog)` and
-# passes it to `build_priors`, so a coefficient linking a variable measured in basis points
-# to one measured in log points is shrunk sensibly without you doing anything. You no longer
-# need to standardise your variables for the *lag*-coefficient prior to make sense — though
-# calling `build_priors` directly, outside `VAR.fit`, still requires you to supply `sigma`
-# yourself, as every example above does.
+# The cross-variable scale factor $\sigma_i / \sigma_j$ in {eq}`eq-minnesota-sd` is always
+# active. `VAR.fit` computes `sigma` via `ar1_residual_sd(data.endog)` and passes it to
+# `build_priors`, rescaling coefficients between variables in different units (such as basis
+# points and log points) without manual standardisation. Direct calls to `build_priors`
+# outside `VAR.fit` still require passing `sigma` explicitly.
 # :::
 #
 # :::{admonition} What the prior does not cover
 # :class: note
-# `MinnesotaPrior` governs the lag coefficients only. Intercepts get a fixed
-# $\mathcal{N}(0, 1)$ prior, and the residual covariance $\Sigma$ is handled by the volatility
-# process (`Constant` by default, `StochasticVolatility` optionally). Standardising your data
-# also keeps that $\mathcal{N}(0, 1)$ intercept prior reasonable.
+# `MinnesotaPrior` governs lag coefficients only. Impulso places a fixed $\mathcal{N}(0, 1)$
+# prior on the intercepts $c$, while the volatility model (`Constant` by default, or
+# `StochasticVolatility`) governs the innovation covariance $\Sigma$. Standardising your series
+# keeps that $\mathcal{N}(0, 1)$ intercept prior on a sensible scale.
 # :::
 #
 # ## Where to go next
 #
-# - **Fit one end to end** — the [Quickstart](quickstart.py) walks through a full model with
-#   the default Minnesota prior.
-# - **Let the data choose $\lambda$** — [The Conjugate VAR](conjugate-var.py) uses `NIWPrior`,
-#   whose conjugate structure gives a closed-form marginal likelihood, so the tightness can be
-#   selected rather than assumed ({cite:t}`giannoneLenzaPrimiceri2015`).
-# - **Write your own** — [Writing a Custom Prior](../how-to/custom-priors.md) shows the
-#   ten-line protocol any prior implements, which is how you would build the zero-mean
-#   variant mentioned above.
+# - **Fit a model end to end:** [Quickstart](quickstart.py) walks through a full VAR workflow
+#   with the default Minnesota prior.
+# - **Let the data choose $\lambda$:** [The Conjugate VAR](conjugate-var.py) uses `NIWPrior`,
+#   whose conjugate structure provides a closed-form marginal likelihood for selecting
+#   tightness from the data ({cite:t}`giannoneLenzaPrimiceri2015`).
+# - **Write a custom prior:** [Writing a Custom Prior](../how-to/custom-priors.md) documents
+#   the single-method `Prior` protocol, including how to implement a zero-mean prior for
+#   stationary series.
 #
 # ## References
 #

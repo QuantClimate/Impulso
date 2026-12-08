@@ -1,10 +1,10 @@
 # Using Long-Run Restrictions
 
-Long-run restrictions identify structural shocks by what they do *eventually*, not on impact: a shock is defined by having no permanent effect on the level of some variable. This is the Blanchard-Quah scheme.
+Long-run restrictions identify structural shocks through their cumulative effect across all horizons: each restriction specifies that a shock has zero permanent effect on a variable's level. Impulso implements the recursive Blanchard–Quah scheme.
 
 ## Define the restriction
 
-Give the variables in order, most restricted first, and name the shocks:
+Order the variables from most to least restricted in the long run, and name the shocks:
 
 ```python
 from impulso.identification import LongRunRestriction
@@ -15,9 +15,9 @@ scheme = LongRunRestriction(
 )
 ```
 
-That single zero says the demand shock has no permanent effect on the level of output. Shock `j` has no long-run effect on any variable ordered before it, so the ordering is the restriction — with two variables there is exactly one.
+That single zero states that a demand shock has no permanent effect on output's level. Shock $j$ has zero long-run effect on every variable ordered before it, so `ordering` encodes all $n(n - 1)/2$ restrictions of an $n$-variable VAR (1 restriction for 2 variables).
 
-If naming the zeros directly is clearer than reasoning about an ordering, use the alternative constructor. It recovers both orderings from the pattern — the variables' and the shocks', so neither list has to be given in order — and refuses patterns that no ordering can produce:
+To declare zero restrictions directly, use `LongRunRestriction.from_zero_restrictions`. It infers both variable and shock orderings from the pattern (neither list needs sorting) and raises a `ValueError` if no recursive ordering exists:
 
 ```python
 scheme = LongRunRestriction.from_zero_restrictions(
@@ -27,31 +27,23 @@ scheme = LongRunRestriction.from_zero_restrictions(
 )
 ```
 
-:::{admonition} Your variables must be differenced
+:::{admonition} Difference variables whose levels you want to restrict
 :class: warning
-The restriction is on the long-run level of the variables *as they enter
-the model*. "Demand has no permanent effect on output" therefore requires
-output to enter as a growth rate — the level then accumulates, and a
-zero cumulative effect on the growth rate is a zero permanent effect on
-the level. If you pass output in levels, the restriction says the demand
-shock has no permanent effect on the *growth rate*, which is a much
-weaker and rarely intended claim. Impulso cannot detect the difference.
+`LongRunRestriction` constrains the cumulative impulse response of each variable *as it enters the VAR*. Because summing growth rates recovers the level change, requiring zero permanent effect on output's level means entering output as a growth rate (such as first-differenced log output). Passing output in levels instead forces the sum of future level deviations to zero (or makes $C(1)$ singular under a unit root). Impulso cannot verify whether a series is differenced.
 :::
 
-## Apply it
+## Apply to a fitted model
 
 ```python
 identified = fitted.set_identification_strategy(scheme)
 irf = identified.impulse_response(horizon=40)
 ```
 
-The scheme needs the posterior lag coefficients to build the long-run multiplier; `set_identification_strategy` passes them through automatically.
-
-Rows of the structural shock matrix stay in the data's variable order, whatever `ordering` says. Only the shock columns follow `shock_names`.
+`LongRunRestriction` builds the long-run multiplier from the posterior lag coefficients, which `set_identification_strategy()` supplies automatically. Regardless of `ordering`, the structural shock matrix keeps its rows in the data's variable order; only its columns follow `shock_names`.
 
 ## Read the diagnostics
 
-Identification succeeds or fails per posterior draw, so the diagnostics are posterior quantities. Summary statistics ride along on the shock matrix:
+Impulso evaluates identification for each posterior draw and attaches summary diagnostics to the shock matrix:
 
 ```python
 P = identified.shock_matrix()
@@ -61,7 +53,7 @@ P.attrs["long_run_condition_q95"]       # conditioning of I - sum_j A_j
 P.attrs["long_run_spectral_radius_max"]
 ```
 
-For the full per-draw picture:
+To inspect per-draw values directly:
 
 ```python
 diagnostics = scheme.long_run_diagnostics(fitted.idata.posterior)
@@ -69,11 +61,11 @@ diagnostics["condition"]         # shape (chains, draws)
 diagnostics["spectral_radius"]   # shape (chains, draws)
 ```
 
-A spectral radius above one means that draw's moving-average sum diverges, so the long run does not exist for it. Impulso warns and reports those draws but keeps them: posteriors on persistent data routinely put mass above one, and dropping them would quietly condition the posterior on stability.
+A companion spectral radius (the largest absolute eigenvalue of the VAR lag system) above 1 means the draw is explosive: its moving-average sum diverges, so no finite long-run effect exists. Impulso warns and keeps those draws, because posteriors on persistent series routinely put mass above 1 and dropping them would silently condition the posterior on stability.
 
 ## When draws are undefined
 
-The long-run multiplier is `C(1) = (I - sum_j A_j)^-1`. When that matrix is close to singular, the inverse is numerically meaningless. Those draws are blanked:
+The long-run multiplier is $C(1) = (I - \sum_j A_j)^{-1}$, where $A_j$ is the lag-$j$ coefficient matrix. When $I - \sum_j A_j$ is nearly singular (its condition number exceeds `max_condition`, default `1e8`), the inverse is numerically unreliable and Impulso replaces those draws with `NaN`:
 
 ```python
 scheme = LongRunRestriction(
@@ -84,11 +76,11 @@ scheme = LongRunRestriction(
 )
 ```
 
-`NaN` draws propagate: impulse responses and forecast error variance decompositions (FEVD) report `NaN` for them rather than a misleading zero, and highest-density intervals over a mixed set of draws may come back `NaN` too. The scenario methods (`counterfactual`, `structural_scenario`) reject them outright. If any of that is in your plans, run with `on_undefined="raise"` so the problem surfaces at identification time instead of three steps later.
+`NaN` draws propagate: impulse responses and forecast error variance decompositions (FEVDs) retain `NaN` instead of substituting zero, and highest-density intervals across mixed draws can evaluate to `NaN`. Scenario methods (`counterfactual` and `structural_scenario`) reject `NaN` draws. Set `on_undefined="raise"` to catch near-singular draws during identification.
 
 ## A climate example
 
-The scheme is not specific to macroeconomics. Take global-mean surface temperature and an El Niño-Southern Oscillation (ENSO) index, with temperature differenced:
+Long-run restrictions apply equally to climate time series. Consider global-mean surface temperature (differenced into period-to-period changes) paired with an El Niño–Southern Oscillation (ENSO) index tracking equatorial Pacific variability:
 
 ```python
 scheme = LongRunRestriction(
@@ -98,8 +90,8 @@ scheme = LongRunRestriction(
 identified = fitted.set_identification_strategy(scheme)
 ```
 
-The restriction: internal variability has no permanent effect on the level of global-mean temperature, while forced variability may. That is one assumption, stated plainly, and it is doing all the identifying work — so be clear about what it commits you to:
+This restriction states that internal climate variability (ENSO fluctuations) has zero permanent effect on global-mean temperature, whereas external radiative forcing (greenhouse gases or aerosols) may shift temperature permanently. That single assumption carries three commitments:
 
-- Temperature must enter as a change, not a level, or the restriction means something else.
-- With two variables this is exactly one restriction. Adding a third variable would assert three zeros at once, which is a far stronger joint claim.
-- The zero is exact and permanent. If internal variability has a small but genuinely permanent effect, the scheme will attribute it to the forced shock.
+- Temperature must enter as a first difference (`temperature_change`) so a zero cumulative response implies zero permanent shift in temperature level.
+- Two variables impose 1 long-run zero; adding a third variable imposes 3 zeros simultaneously ($n(n - 1)/2$), a stronger joint assumption.
+- The zero is exact and permanent: if internal variability leaves any lasting shift in temperature, the scheme attributes that component to the forced shock.

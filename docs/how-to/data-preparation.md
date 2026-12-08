@@ -1,10 +1,12 @@
 # Preparing Data for VARData
 
-This guide shows how to construct a `VARData` container from common data formats.
+`VARData` validates and freezes the inputs to Impulso models: **endogenous** series modelled
+jointly by the vector autoregression (VAR) and optional **exogenous** regressors entering as
+external drivers. Build it from a pandas DataFrame or NumPy arrays.
 
 ## From a pandas DataFrame
 
-The simplest path is `VARData.from_df`. Your DataFrame must have a `DatetimeIndex`:
+Pass a DataFrame with a `DatetimeIndex` to `VARData.from_df`:
 
 ```python
 import pandas as pd
@@ -16,7 +18,7 @@ data = VARData.from_df(df, endog=["gdp", "inflation", "rate"])
 
 ## With exogenous variables
 
-Pass column names for exogenous variables separately:
+Pass exogenous column names via `exog`:
 
 ```python
 data = VARData.from_df(
@@ -28,7 +30,7 @@ data = VARData.from_df(
 
 ## From NumPy arrays
 
-If you already have arrays, pass them directly:
+Construct `VARData` directly from NumPy arrays:
 
 ```python
 import numpy as np
@@ -42,18 +44,19 @@ data = VARData(
 
 ## Validation rules
 
-`VARData` enforces these constraints at construction time:
+`VARData` validates inputs on construction and stores read-only copies so external edits
+never mutate a fitted model's data:
 
-- At least 2 endogenous variables
-- No `NaN` or `Inf` values
-- `endog_names` length must match number of columns
-- `index` length must match number of rows
-- If `exog` is provided, `exog_names` is required (and vice versa)
-- Every `exog` column must vary within the sample — a constant column is collinear
-  with the intercept the VAR already includes, so its coefficient is not identified.
-  Drop it, or encode a level shift as a dummy that changes value inside the sample.
-- Every `endog` column must vary within the sample too — a constant series has no
-  residual variance for any VAR estimator to fit, and breaks the Minnesota prior's
-  cross-lag scaling (see ADR-0015). Drop it, or model it as `exog` if it belongs in
-  the equations only as a regressor.
-- Arrays are copied and made read-only — the original data is never modified
+- **Variable count:** `endog` must hold at least two columns.
+- **Finite values:** `endog` and `exog` reject `NaN` and `Inf`.
+- **Aligned shapes:** `endog_names` matches `endog.shape[1]` and `index` matches
+  `endog.shape[0]`. Supply `exog` and `exog_names` together, matching `endog` rows and each
+  other's columns.
+- **Unique names:** names are unique within `endog_names` and `exog_names`, with no overlap.
+- **Ordered dates:** `index` holds unique timestamps sorted oldest-first.
+- **Varying exogenous columns:** every `exog` column must vary. A constant regressor is
+  collinear with the VAR intercept and unidentified; drop it, or encode a level shift as an
+  in-sample dummy.
+- **Varying endogenous columns:** every `endog` column must vary. A constant series has zero
+  residual variance, breaks the Minnesota prior's cross-lag scaling (ADR-0015), and carries
+  no dynamics to model; drop it.

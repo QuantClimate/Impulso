@@ -14,38 +14,41 @@
 
 # %% [markdown]
 # # Counterfactuals, conditional forecasts, and structural scenarios
-# ## "What if" analysis in the style of Antolín-Díaz, Petrella & Rubio-Ramírez (2021)
+# ## "What if" analysis in the style of Antolín-Díaz, Petrella, and Rubio-Ramírez (2021)
 #
-# Every policy debate is a "what if". What would food prices have done without the energy
-# shock? What does the forecast look like if the central bank holds rates at 2% for a year?
-# And if it does, *which* shocks have to do the work — and how believable are they?
+# Policy debates turn on three "what if" questions. What would prices have done without a
+# past shock? How does the forecast change if a central bank holds rates at 2% for 12
+# months? And if only named shocks move the rate, how plausible is that path?
 #
-# Impulso answers these three questions with one family of tools, built on a single
-# stacked-shock engine ({cite:t}`antolinDiazPetrellaRubioRamirez2021`):
+# A **vector autoregression (VAR)** predicts each variable from past values of all
+# variables. Its **reduced-form** forecast errors correlate across series;
+# **identification** decomposes them into independent **structural shocks**. Impulso
+# answers all three questions with one stacked-shock engine following
+# {cite:t}`antolinDiazPetrellaRubioRamirez2021`:
 #
-# | Question | Method | Where it lives |
-# |----------|--------|----------------|
+# | Question | Method | Object |
+# |----------|--------|--------|
 # | What would history have looked like without shock $j$? | `counterfactual()` | `IdentifiedVAR` |
 # | What is the forecast if variable $i$ follows path $x$? | `conditional_forecast()` | `FittedVAR` |
-# | Same path, but only named shocks may absorb it — and how plausible is that? | `structural_scenario()` | `IdentifiedVAR` |
+# | Same path, absorbed only by named shocks, and how plausible is it? | `structural_scenario()` | `IdentifiedVAR` |
 #
-# The conditional forecast ({cite:t}`waggonerZha1999`) lets *every* structural shock adjust,
-# and its answer is provably invariant to the identification scheme — which is why it lives
-# on the reduced-form object and needs no identification at all. The structural scenario
-# restricts *who* adjusts, which is where identification starts to matter. And every
-# scenario ships with a plausibility statistic in the tradition of
-# {cite:t}`leeperZha2003`'s "modest policy interventions": a measure of how hard the model
-# has to be pushed to deliver your scenario.
+# A **conditional forecast**, introduced by {cite:t}`waggonerZha1999`, lets every shock
+# adjust to match the path. Because its forecasts are invariant to the identification
+# scheme, `conditional_forecast()` lives on `FittedVAR` and needs no identification. A
+# **structural scenario** restricts which shocks may adjust, so identification determines
+# the result. Each scenario also reports a plausibility statistic following
+# {cite:t}`leeperZha2003`'s "modest policy interventions", measuring how far the required
+# shocks depart from their unconditional distribution.
 #
 # :::{admonition} The Lucas critique still applies
 # :class: warning
 #
-# All three tools hold the estimated reduced-form dynamics fixed while editing or
-# constraining shocks. That is a fixed-path intervention, not a change of policy *rule*:
-# if agents' behaviour would change under the scenario (as {cite:t}`leeperZha2003`
-# formalise), the model's answer degrades — and degrades faster the less "modest" the
-# intervention. The plausibility statistic is the guard rail: treat scenarios it flags as
-# incredible with corresponding scepticism.
+# All three methods hold the estimated VAR coefficients fixed while editing or constraining
+# shocks, modelling a fixed-path intervention while keeping the policy rule unchanged.
+# Under the Lucas critique, large departures from past behaviour can shift private
+# expectations and invalidate fixed parameters. As {cite:t}`leeperZha2003` formalise, the
+# approximation degrades as interventions grow less modest; view scenarios flagged as
+# implausible with scepticism.
 # :::
 
 # %% tags=["remove-cell"]
@@ -77,18 +80,19 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Data and model
 #
-# We reuse the three-variable U.S. monetary system from the
-# [monetary policy tutorial](monetary-policy.py): log industrial production (`output`),
-# the log consumer price index (CPI, `prices`), and the federal funds rate (`rate`), monthly from 1965 to
-# December 2007 — the eve of the zero-lower-bound era, which makes the forecast-side
-# scenarios below historically pointed.
+# We reuse the three-variable US monetary system from the
+# [monetary policy tutorial](monetary-policy.py): 100 times log industrial production
+# (`output`) and the log consumer price index (CPI, `prices`), where a 1-unit shift equals
+# roughly 1%, alongside the effective federal funds rate in percentage points (`rate`). The
+# sample covers 516 monthly observations from January 1965 to December 2007, ending before
+# the post-2008 zero lower bound (when rates sat near 0%). We fit a 12-lag VAR (`lags=12`)
+# with a **Minnesota prior**, shrinking distant and cross-variable lags towards zero across
+# 108 lag coefficients and 504 effective observations.
 #
-# {cite:t}`antolinDiazPetrellaRubioRamirez2021` run their scenario analysis on a richer
-# quarterly system with sign, narrative, and long-run identification. Impulso's v1
-# machinery covers the scenario *engine* in full; here we identify the monetary shock with
-# a standard recursive (Cholesky) ordering instead, so the numbers below are
-# methodological companions to that paper, not a replication of its tables. The
-# calibrated plausibility scale is theirs, and reads the same way.
+# {cite:t}`antolinDiazPetrellaRubioRamirez2021` study a quarterly system with sign,
+# narrative, and long-run restrictions. Here we pair Impulso's full scenario engine with a
+# monthly recursive (Cholesky) ordering as a simpler benchmark on the same calibrated
+# plausibility scale.
 
 # %%
 df = pd.read_csv("data/monetary_policy.csv", index_col="date", parse_dates=True)
@@ -120,24 +124,25 @@ fitted = VAR(lags=12, prior="minnesota").fit(data, sampler=sampler)
 identified = fitted.set_identification_strategy(Cholesky(ordering=["output", "prices", "rate"]))
 
 # %% [markdown]
-# Under this ordering the third structural shock — the one that moves the funds rate on
-# impact without contemporaneously moving output or prices — is the *monetary policy
-# shock*. It is labelled `rate` in every result below.
+# Ordering `rate` last in the **Cholesky factorisation** of the innovation covariance
+# restricts the third shock (labelled `rate` below) to move the funds rate on impact
+# without moving output or prices within the same month, identifying it as the **monetary
+# policy shock**.
 #
 # ## 1. Historical counterfactual: the Volcker disinflation without the shocks
 #
-# Between October 1979 and mid-1982 the Federal Reserve under Paul Volcker pushed the
-# funds rate to unprecedented levels. Through the lens of the vector autoregression
-# (VAR), that period contains a sequence of large *monetary policy shocks*: movements in
-# the rate not explained by the systematic response to output and prices.
+# Between October 1979 and August 1982, Paul Volcker's Federal Reserve pushed the federal
+# funds rate from 11.43% in September 1979 to a sample peak of 19.10% in June 1981. In the
+# VAR, that 35-month window holds a run of large monetary policy shocks: rate moves beyond
+# the systematic response to output and prices.
 #
-# `counterfactual()` asks: what if those shocks had simply not happened? It backs out the
-# realised structural shocks for every posterior draw, switches the monetary shock off
-# over the window (`values=0.0`), and re-propagates the system from the actual initial
-# conditions. Realised shocks are edited, never re-drawn, so the band below reflects
-# parameter and identification uncertainty only.
+# `counterfactual()` removes those shocks. For each posterior draw, it recovers the
+# realised structural shocks, zeroes `rate` over the 35 months (`values=0.0`), and
+# propagates the VAR from the observed initial conditions. Because `counterfactual()` edits
+# realised shocks without resampling innovations, the 89% highest density interval (HDI)
+# reflects posterior parameter and shock-matrix uncertainty alone.
 
-# %% mystnb={"figure": {"caption": "Actual paths vs the counterfactual in which the monetary policy shock is switched off from October 1979 to August 1982. The shaded band is the counterfactual's 89% highest density interval (HDI).", "name": "volcker-counterfactual"}, "image": {"alt": "Actual versus counterfactual paths for output, prices, and the rate with 89% bands: without Volcker-era monetary shocks the funds rate path is markedly lower."}}
+# %% mystnb={"figure": {"caption": "Actual paths versus the counterfactual posterior median with the monetary policy shock zeroed from October 1979 to August 1982 (shown over 1978–1986). The shaded band marks the counterfactual's 89% highest density interval (HDI).", "name": "volcker-counterfactual"}, "image": {"alt": "Actual versus counterfactual paths for output, prices, and the rate over 1978–1986 with 89% HDI bands: without Volcker-era monetary shocks the funds rate path is markedly lower."}}
 cf = identified.counterfactual(
     shocks=[ShockPath(shock="rate", values=0.0, start="1979-10-01", end="1982-08-01")],
     start="1978-01-01",
@@ -146,15 +151,13 @@ cf = identified.counterfactual(
 fig = cf.plot()
 
 # %% [markdown]
-# The `difference()` accessor gives the median effect of the edit — here, the cumulative
-# contribution of the Volcker-era monetary shocks to each series. Two properties of this
-# object are worth knowing. First, for a shock zeroed over the *full* sample,
-# `actual - counterfactual` equals that shock's historical-decomposition contribution
-# exactly, draw by draw — the two features answer the same question with the same
-# numbers. Second, a *windowed* edit is a different object: the difference is zero before
-# the window, and *persists after it* (the economy does not snap back to the actual path
-# when the edit window closes), because the counterfactual carries its own lag dynamics
-# forward.
+# `difference()` returns the posterior median of `actual - counterfactual`: the cumulative
+# effect of the Volcker shocks on each series. Zeroing a shock across the full sample
+# reproduces its **historical decomposition** (its cumulative historical contribution) draw
+# for draw. A windowed edit leaves the gap at zero before October 1979 and lets it persist
+# after August 1982, because the counterfactual propagates its own lags forward. Below are
+# the first 8 months of 1980 ($100 \times \ln$ units for `output` and `prices`; percentage
+# points for `rate`).
 
 # %%
 cf.difference().loc["1980-01-01":"1983-01-01"].round(2).head(8)
@@ -162,17 +165,16 @@ cf.difference().loc["1980-01-01":"1983-01-01"].round(2).head(8)
 # %% [markdown]
 # ## 2. Conditional forecast: pinning the 2008 easing path
 #
-# Our sample ends in December 2007. Over the following year the Federal Reserve cut the
-# funds-rate target from 4.25% to nearly zero. We now stand at the end of 2007 and ask:
-# *given* a rate path like the one that unfolded, what does the model expect for output
-# and prices?
+# The sample ends in December 2007 with the funds rate at 4.24% (target 4.25%); over 2008,
+# the Federal Reserve cut the target to 0.25%. We condition the VAR at December 2007 on
+# that 12-month rate path to forecast output and prices.
 #
-# `conditional_forecast()` pins future values of chosen variables and lets **all**
-# structural shocks adjust ({cite:t}`waggonerZha1999`). Pins hold *pathwise* on every
-# draw; unpinned entries keep their full predictive uncertainty. `NaN` entries in a
-# pinned path mean "unconstrained at that step".
+# Following {cite:t}`waggonerZha1999`, `conditional_forecast()` pins chosen future values
+# while letting every shock adjust. By default (`path_uncertainty="none"`), every draw hits
+# the pins exactly while unpinned variables keep full predictive uncertainty. Insert
+# `np.nan` at any step left unconstrained.
 
-# %% mystnb={"figure": {"caption": "Conditional forecast for 2008 with the funds rate pinned to the approximate easing path actually followed. Crosses mark the pinned values.", "name": "conditional-2008"}, "image": {"alt": "Conditional forecast fan chart for 2008: the funds rate is pinned to the easing path (crosses) while output and prices keep full predictive uncertainty."}}
+# %% mystnb={"figure": {"caption": "Conditional forecast over the 12 months of 2008 with the funds rate pinned to the approximate easing path. Crosses mark the pinned values; shaded bands show the 89% HDI.", "name": "conditional-2008"}, "image": {"alt": "Conditional forecast fan chart over 12 steps of 2008: the funds rate is pinned to the easing path (crosses) while output and prices keep full 89% HDI predictive bands."}}
 # The approximate 2008 federal-funds target path (policy meetings, rounded).
 easing_path = np.array([3.0, 3.0, 2.25, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 0.25])
 
@@ -184,30 +186,31 @@ cf_2008 = fitted.conditional_forecast(
 fig = cf_2008.plot()
 
 # %% [markdown]
-# ## 3. Structural scenario: who does the work, and is it believable?
+# ## 3. Structural scenario: which shocks adjust, and how plausible is the path?
 #
-# The conditional forecast is agnostic about *why* the rate follows the path — demand,
-# supply, and policy shocks all conspire to deliver it. A **structural scenario**
-# ({cite:t}`antolinDiazPetrellaRubioRamirez2021`) names the shocks allowed to absorb the
-# conditions. Setting `adjusting=["rate"]` loads the entire easing onto monetary policy
-# shocks while demand and supply shocks keep their unconditional distributions — the
-# scenario reads "the Fed *chooses* this path".
+# In a conditional forecast, demand, supply, and policy shocks all combine to deliver the
+# pinned rate path. A **structural scenario** restricts which shocks may absorb the pins,
+# following {cite:t}`antolinDiazPetrellaRubioRamirez2021`. Setting `adjusting=["rate"]`
+# assigns the entire 2008 easing to monetary policy shocks while non-policy shocks keep
+# their unconditional distributions: the Federal Reserve chooses this path on its own.
 #
-# Every solve-path result carries two plausibility diagnostics, reported per posterior
-# draw:
+# Both methods compute two per-draw plausibility diagnostics, summarised by
+# `plausibility()`:
 #
-# - `q` — the squared Mahalanobis distance of the pinned values from their unconditional
-#   distribution ($\chi^2_r$ reference when all shocks adjust): how many
-#   standard-deviations-worth of shocks the scenario demands.
-# - `q_cal` — the calibrated statistic of {cite:t}`antolinDiazPetrellaRubioRamirez2021`
-#   on $[0.5, 1]$ (via {cite:t}`mcculloch1989`): $0.5$ means "indistinguishable from the
-#   unconditional forecast", values near $1$ mean "incredible". Under *hard* pins the
-#   underlying divergence is infinite and `q_cal` sits at its ceiling of 1 by
-#   construction; the informative version uses `path_uncertainty="unconditional"`, which
-#   restricts the forecast *mean* only and keeps honest bands — the mode behind that
-#   paper's headline numbers.
+# - **`q`:** squared Mahalanobis distance of the pinned values from their unconditional
+#   Gaussian distribution ($\chi^2_r$ reference for $r$ restrictions when all shocks
+#   adjust), measuring total squared shock size.
+# - **`q_cal`:** the calibrated statistic of {cite:t}`antolinDiazPetrellaRubioRamirez2021`
+#   on $[0.5, 1]$, mapping the Kullback–Leibler (KL) divergence between conditional and
+#   unconditional shock distributions via {cite:t}`mcculloch1989` (labelled
+#   `calibrated plausibility q` in figure titles). Values near 0.5 match the unconditional
+#   forecast; values near 1 flag implausible departures. Hard pins
+#   (`path_uncertainty="none"`) collapse conditional variance to zero, making KL divergence
+#   infinite and pushing `q_cal` to 1. Setting `path_uncertainty="unconditional"` constrains
+#   only the conditional mean while keeping the unconditional covariance, yielding finite
+#   `q_cal` values as in the paper's headline mode.
 
-# %% mystnb={"figure": {"caption": "Structural scenario: the same easing path, absorbed entirely by monetary policy shocks, with unconditional-width bands (path_uncertainty='unconditional').", "name": "structural-scenario-2008"}, "image": {"alt": "Structural scenario fan chart: the 2008 easing path absorbed entirely by monetary policy shocks, shown with unconditional-width credible bands."}}
+# %% mystnb={"figure": {"caption": "Structural scenario for 2008: the same easing path absorbed solely by monetary policy shocks, with unconditional forecast uncertainty (path_uncertainty='unconditional') and 89% HDI bands.", "name": "structural-scenario-2008"}, "image": {"alt": "Structural scenario fan chart for 2008: the easing path absorbed solely by monetary policy shocks, shown with unconditional-width 89% HDI bands."}}
 scenario = identified.structural_scenario(
     steps=12,
     conditions=[VariablePath(variable="rate", values=easing_path)],
@@ -218,9 +221,9 @@ scenario = identified.structural_scenario(
 fig = scenario.plot()
 
 # %% [markdown]
-# How believable are competing 2008 policy paths as *pure policy choices*? We compare
-# the easing that happened against an alternative "hold at 4.25%" path, in the
-# mean-restricting mode:
+# We compare two 12-month policy paths as pure monetary policy choices
+# (`path_uncertainty="unconditional"`): the 2008 easing (3.0% down to 0.25%) and a flat
+# hold at 4.25%.
 
 # %%
 hold_path = np.full(12, 4.25)
@@ -241,45 +244,40 @@ for name, path in {"2008 easing": easing_path, "hold at 4.25%": hold_path}.items
 pd.DataFrame(rows).T
 
 # %% [markdown]
-# Read the calibrated column on the Antolín-Díaz–Petrella–Rubio-Ramírez scale. Their
-# empirical anchors run from a posterior mode near $0.5$ for a scenario they call quite
-# realistic, through $0.83$ for one they call "unlikely but not completely implausible",
-# to results near $0.86$ that they say should be interpreted with caution; their
-# hard-restriction variants peg the metric at its ceiling of $1$, a large distortion of
-# the shock distribution. (The paper reports posterior modes; the table above shows
-# medians.) A scenario that demands a long sequence of same-signed monetary shocks —
-# the model's way of saying "this is not what my estimated policy rule would do" —
-# earns a higher `q` than one the rule largely delivers on its own.
+# Read `calibrated q` on the Antolín-Díaz, Petrella, and Rubio-Ramírez scale. Their
+# empirical benchmarks run from a posterior mode near 0.5 (realistic), through 0.83
+# ("unlikely but not completely implausible"), to 0.86 (warranting caution); hard
+# restrictions peg the metric at 1, signalling a severe distortion of the shock
+# distribution. The paper reports posterior modes; the table above reports medians. A
+# scenario requiring sustained same-signed monetary shocks departs from the estimated
+# policy rule and produces a higher `q` than a path the rule largely generates on its own.
 #
-# You can also *prescribe* future shock paths directly (`shocks=[ShockPath(...)]` on the
-# forecast axis): the prescribed magnitude then enters the plausibility statistic as
-# $\lVert v_S \rVert^2$, so a prescribed three-standard-deviation shock registers as
-# $q \mathrel{+}= 9$ even though it is substituted outright.
+# You can also prescribe future shocks directly via `shocks=[ShockPath(...)]`. Prescribed
+# shocks enter `q` through $\lVert v_S \rVert^2$ (with $v_S$ in standard-deviation units),
+# so a three-standard-deviation shock adds $q \mathrel{+}= 9$ despite direct substitution.
 #
 # ## Summary
 #
-# 1. **`counterfactual()`** edits realised structural shocks and re-propagates — the
-#    in-sample "what if", dual to the historical decomposition.
-# 2. **`conditional_forecast()`** pins future observable paths with all shocks free —
-#    identification-free by construction.
-# 3. **`structural_scenario()`** names the adjusting shocks and/or prescribes shock
-#    paths — and its plausibility statistics tell you when to stop believing the answer.
+# 1. **`counterfactual()`:** edits realised structural shocks and propagates the VAR
+#    forward (an in-sample counterfactual dual to the historical decomposition).
+# 2. **`conditional_forecast()`:** pins future observables with every shock free, requiring
+#    no identification.
+# 3. **`structural_scenario()`:** restricts which shocks adjust or prescribes future shocks
+#    directly, reporting plausibility (`q` and `q_cal`).
 #
-# The three methods share one engine and one vocabulary (`ShockPath`, `VariablePath`),
-# and their overlaps are exact: a structural scenario with every shock adjusting *is*
-# the conditional forecast (draw for draw under the recursive identification and
-# matched seeds used here), and a full-sample zero-edit counterfactual *is* the
-# historical decomposition, draw for draw.
+# All three share one engine and vocabulary (`ShockPath`, `VariablePath`), with exact
+# equivalences: allowing every shock to adjust reproduces `conditional_forecast()` draw for
+# draw (under recursive identification and matched seeds), and zeroing a shock over the
+# full sample reproduces the historical decomposition draw for draw.
 #
 # ## Reproducing this notebook
 #
-# Full-fidelity builds sample 4 chains × 1,500 draws with nutpie; CI smoke builds
-# (`IMPULSO_DOCS_CI=1`) shrink to a single short chain, so smoke-mode bands are wider
-# and attribution noisier. Given the posterior and a fixed `seed`, the plausibility
-# statistics are exactly reproducible (with a proper adjusting set, `q` also varies
-# with the free shocks' draws), and because the two rate paths differ by many
-# standard-deviations-worth of monetary shocks, the ordering of the scenario table
-# should be insensitive to the sampling mode.
+# Full builds sample 4 chains of 1,500 draws after 1,500 warm-up iterations with `nutpie`
+# (`random_seed=123`); CI smoke builds (`IMPULSO_DOCS_CI=1`) run 1 chain of 50 draws after
+# 500 warm-up iterations, widening bands and adding noise. Given a posterior and `seed`,
+# plausibility statistics are reproducible (when only a subset adjusts, `q` also depends on
+# non-adjusting shock draws). Because the easing path diverges from the 4.25% hold by up to
+# 4 percentage points over 12 months, their table ranking holds across sampling modes.
 #
 # ## References
 #

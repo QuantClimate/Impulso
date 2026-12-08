@@ -54,13 +54,91 @@ pip install impulso
 - [Structural analysis tutorial](tutorials/structural-analysis.py) — impulse responses and variance decompositions
 - [API Reference](reference/index.md) — complete module documentation
 
+<!-- Sidebar grouping. `toctree_maxdepth = 0` in conf.py hands depth control to the
+     `:maxdepth:` on each toctree below, and `globaltoc_expand_depth = 1` opens every
+     group. `:maxdepth: 1` lists each page as a single sidebar line, which also keeps
+     the API pages' autosummary stubs out of the sidebar. Every page must sit directly
+     in one of these toctrees: there are no per-section index pages. -->
+
 ```{toctree}
 :hidden:
-:maxdepth: 2
+:caption: Getting Started
+:maxdepth: 1
 
-tutorials/index
-how-to/index
-explanation/index
-reference/index
+explanation/bayesian-var
+tutorials/quickstart
+tutorials/minnesota-prior
+tutorials/forecasting
+tutorials/structural-analysis
+tutorials/model-checking
+```
+
+```{toctree}
+:hidden:
+:caption: Worked Case Studies
+:maxdepth: 1
+
+tutorials/monetary-policy
+tutorials/proxy-svar
+tutorials/post-march-2020
+tutorials/scenario-analysis
+tutorials/el-nino-commodity-prices
+```
+
+```{toctree}
+:hidden:
+:caption: Advanced Usage
+:maxdepth: 1
+
+tutorials/stochastic-volatility
+tutorials/conjugate-var
+tutorials/var-in-numpyro
+```
+
+```{toctree}
+:hidden:
+:caption: Reference Guides
+:maxdepth: 1
+
+explanation/minnesota-prior
+explanation/identification
+how-to/data-preparation
+how-to/lag-selection
+how-to/stationarity-testing
+how-to/climate-pitfalls
+how-to/custom-priors
+how-to/heavy-tailed-errors
+how-to/predictive-checks
+how-to/granger-causality
+how-to/sign-restrictions
+how-to/zero-sign-restrictions
+how-to/long-run-restrictions
 references
+```
+
+```{toctree}
+:hidden:
+:caption: API
+:maxdepth: 1
+
+reference/index
+reference/data
+reference/spec
+reference/numpyro
+reference/stationarity
+reference/causality
+reference/priors
+reference/conjugate
+reference/volatility
+reference/observation
+reference/samplers
+reference/fitted
+reference/identified
+reference/identification
+reference/scenario
+reference/results
+reference/evidence
+reference/primitives
+reference/protocols
+reference/plotting
 ```

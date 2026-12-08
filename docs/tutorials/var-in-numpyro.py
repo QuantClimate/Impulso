@@ -30,21 +30,18 @@ import os
 ci = os.environ.get("IMPULSO_DOCS_CI") == "1"
 
 # %% [markdown]
-# Impulso defines its VAR once, in PyMC. This tutorial is for a reader who builds models in
-# [NumPyro](https://num.pyro.ai/) and wants a Bayesian VAR as one part of a larger NumPyro
-# model. `VAR.compile_for_numpyro` builds the VAR's PyMC model once, through the same
-# `VAR.build_in_model` that embeds a VAR in a PyMC model (the **embedded path**), and compiles
-# that model's log-density into JAX functions. The result is a **compiled NumPyro block**: an
-# object your NumPyro model function calls with the VAR's endogenous series. No NumPyro code
-# is written for the VAR itself, so the priors and the likelihood are the ones `VAR.fit` uses,
-# and the route runs one way, from PyMC to NumPyro.
+# Impulso defines its Bayesian vector autoregression (VAR) in PyMC. To embed a VAR inside a
+# [NumPyro](https://num.pyro.ai/) model, `VAR.compile_for_numpyro` builds the PyMC graph once
+# through `VAR.build_in_model` (the **embedded path**) and compiles its log-density into JAX
+# functions. The result is a **compiled NumPyro block**: a callable invoked inside NumPyro on
+# the VAR's endogenous (jointly modelled) series. Priors and likelihood match `VAR.fit`
+# exactly, and compilation runs one way, from PyMC to NumPyro.
 #
-# The tutorial embeds a VAR in a NumPyro model, samples the model with NumPyro's NUTS, turns
-# the NumPyro samples into a `FittedVAR` through `FittedVAR.from_posterior`, and plots
-# impulse responses.
+# We embed a VAR inside a NumPyro model with an unknown level shift, sample the joint posterior
+# with NumPyro's No-U-Turn Sampler (NUTS), wrap the draws in a `FittedVAR`, and plot impulse
+# responses.
 #
-# The compile step needs JAX and NumPyro, which the core install leaves out. Install the
-# `numpyro` extra:
+# Compilation requires JAX and NumPyro from the `numpyro` extra:
 #
 # ```
 # pip install "impulso[numpyro]"
@@ -56,8 +53,8 @@ ci = os.environ.get("IMPULSO_DOCS_CI") == "1"
 # uv add "impulso[numpyro]"
 # ```
 #
-# Calling `VAR.compile_for_numpyro` without them raises an `ImportError` that names the
-# missing packages.
+# Calling `VAR.compile_for_numpyro` without them raises an `ImportError` naming the missing
+# packages.
 
 # %%
 import time
@@ -82,26 +79,26 @@ plotting.use_ledger_style()
 # %% [markdown]
 # ## Simulate two series with a level shift
 #
-# The NumPyro model in this tutorial explains two quarterly series, output growth and
-# inflation, both in percent. Each series is the sum of two parts:
+# Our NumPyro model explains 200 quarters (`1975Q1–2024Q4`) of output growth and inflation,
+# both in per cent. Each series sums two parts:
 #
-# - a **shift-free series** that follows a VAR(1) with an intercept, and
-# - a **level shift** of unknown size that starts at a known quarter, the first quarter of
-#   2005, and lasts to the end of the sample.
+# - a **shift-free series** $v_t$ following a one-lag VAR (`VAR(1)`) with an intercept, and
+# - a **level shift** $\delta$ of unknown size starting in `2005Q1` (120 pre-break and 80
+#   post-break quarters).
 #
 # $$
 # y_t = \delta \, s_t + v_t, \qquad v_t = c + A v_{t-1} + \varepsilon_t,
 # \qquad \varepsilon_t \sim \mathcal{N}(0, \Sigma),
 # $$
 #
-# where $s_t$ is 0 before the break quarter and 1 from it onwards, and $\delta$ holds the two
-# level shifts in percentage points. The NumPyro model infers $\delta$, and the VAR describes
-# the shift-free series $v_t = y_t - \delta \, s_t$. The VAR therefore receives an array the
-# NumPyro model computes from its own parameter, not observed data.
+# where $s_t$ equals 0 before `2005Q1` and 1 from `2005Q1` onwards, $c$ is the intercept
+# vector, $A$ holds the one-quarter lag coefficients, and $\varepsilon_t$ is the unpredictable
+# quarterly innovation with covariance $\Sigma$. Because NumPyro infers $\delta$, the model
+# computes $v_t = y_t - \delta \, s_t$ at each draw and passes that array to the VAR.
 #
-# We simulate the data so the true values are known. Before the break, mean output growth is
-# 2.5 % and mean inflation is 2.0 %. At the break, output growth falls by 1.0 percentage point
-# and inflation rises by 1.5 percentage points.
+# Simulating the series after a 100-quarter burn-in lets us check posterior estimates against
+# known values. Pre-break means are 2.5% for output growth and 2.0% for inflation; at `2005Q1`,
+# output growth drops by 1.0 percentage point and inflation rises by 1.5 percentage points.
 #
 # | Equation | Own lag | Cross lag | Innovation standard deviation |
 # |----------|---------|-----------|-------------------------------|
@@ -149,25 +146,26 @@ fig.tight_layout()
 # %% [markdown]
 # ## Compile the VAR once
 #
-# `VAR.compile_for_numpyro` takes the arguments of `VAR.build_in_model` except `endog`, the
-# endogenous series, which your NumPyro model passes on each call. Because the series is not
-# known when the VAR is compiled, three things differ from `VAR.fit`:
+# `VAR.compile_for_numpyro` accepts the arguments of `VAR.build_in_model` except `endog`, which
+# the NumPyro model supplies at call time. Without `endog` at compile time, three requirements
+# differ from `VAR.fit`:
 #
-# - `lags` must be an integer, because lag selection needs the data.
-# - `endog_scales` is required. It is the per-series scale that the Minnesota prior uses to
-#   set the prior standard deviation of each cross-lag coefficient. `VAR.fit` computes it
-#   from the data with `ar1_residual_sd`, the residual standard deviation of an AR(1) fit to
-#   each series; here we compute it ourselves from the observed series.
-# - `exog`, the exogenous regressors, is fixed here, because the prior on their coefficients
-#   scales with each regressor's sample standard deviation. This VAR has none.
+# - `lags` must be an integer, because automatic lag selection requires data.
+# - `endog_scales` is required: the Minnesota prior uses these per-series scales to set prior
+#   standard deviations on cross-lag coefficients. `VAR.fit` estimates them via
+#   `ar1_residual_sd` (the residual standard deviation of a univariate one-lag autoregression
+#   per series); here we compute and pass them directly.
+# - `exog` (optional contemporaneous external regressors) is fixed at compile time because
+#   exogenous coefficient priors scale with each regressor's sample standard deviation; here we
+#   pass `exog=None`.
 #
-# The method builds the PyMC model and compiles it to JAX once. Your NumPyro model can then
-# call the block as often as NumPyro traces it, without rebuilding anything.
+# The call builds the PyMC graph and compiles it to JAX once; NumPyro then reuses those JAX
+# functions on every trace.
 #
-# The `VAR` specification is the one `VAR.fit` takes, prior included. The Minnesota prior's
-# default `tightness` of 0.1 would pull the cross-lag coefficients of this simulation most of
-# the way to zero (see [The Minnesota Prior, From Scratch](minnesota-prior.py)), so we loosen
-# it to 0.5.
+# The `VAR` specification matches `VAR.fit`, prior included. A **Minnesota prior** shrinks lag
+# coefficients towards a simple benchmark, controlled by `tightness` (see
+# [The Minnesota Prior, From Scratch](minnesota-prior.py)). Because the default `tightness` of
+# 0.1 would shrink these cross-lag coefficients close to zero, we loosen it to 0.5.
 
 # %%
 spec = VAR(lags=1, prior=MinnesotaPrior(tightness=0.5))
@@ -175,25 +173,24 @@ block = spec.compile_for_numpyro(exog=None, n_lags=1, endog_names=names, endog_s
 block.numpyro_site_names
 
 # %% [markdown]
-# The block declares one NumPyro sample site for each PyMC value variable: the unconstrained
-# value of one free parameter of the PyMC model. `sigma_sd_log__`, for example, is the
-# logarithm of the innovation standard deviations. The sites have no NumPyro prior of their
-# own; the compiled log-density supplies the VAR's priors, its likelihood and PyMC's
-# corrections for the change of scale.
+# The block declares four NumPyro sample sites, one per unconstrained PyMC parameter
+# (`sigma_sd_log__`, for example, holds the log innovation standard deviations). Each site
+# carries an improper flat prior in NumPyro; the compiled log-density supplies the VAR's
+# priors, its likelihood, and PyMC's Jacobian adjustments for unconstrained transforms.
 #
 # ## Write the NumPyro model
 #
-# The NumPyro model owns the level shift. It draws $\delta$, subtracts $\delta \, s_t$ from the
-# observed series and passes the shift-free series to the block. Each call of the block:
+# The NumPyro model owns the level shift: it draws $\delta$ from a $\mathcal{N}(0, 2^2)$ prior
+# on each series, subtracts $\delta \, s_t$ from the observed data, and passes the shift-free
+# series to `block`. Calling `block(shift_free)`:
 #
-# 1. declares the VAR's sample sites,
-# 2. adds the VAR's log-density at the shift-free series to the model with `numpyro.factor`,
-#    and
-# 3. records the lag coefficients `B`, the `intercept` and the Cholesky factor `L` of the
-#    innovation covariance, the **recorded quantities**, with `numpyro.deterministic`, under
-#    the names `VAR.fit` gives them (the **posterior schema**).
+# 1. declares the VAR's four unconstrained sample sites,
+# 2. adds the VAR's log-density at `shift_free` via `numpyro.factor`, and
+# 3. records the lag coefficients `B`, the `intercept`, and the Cholesky factor `L` of the
+#    innovation covariance (the **recorded quantities**) via `numpyro.deterministic`, under the
+#    names `VAR.fit` uses (the **posterior schema**).
 #
-# It returns those values, so the rest of a NumPyro model can use them.
+# It returns those quantities for use elsewhere in the model.
 
 # %%
 def model(observed, after_break):
@@ -205,10 +202,11 @@ def model(observed, after_break):
 # %% [markdown]
 # ## Sample with NumPyro's NUTS
 #
-# NumPyro sets initial values on the sampler, not in the model. `block.initial_point` holds
-# the initial point PyMC would use, keyed by site name, and `init_to_value` starts the
-# sampler there. The `shift` site is not in it, so `init_to_value` falls back to NumPyro's
-# default for it: a uniform draw between −2 and 2.
+# NumPyro sets starting values on the sampler rather than inside the model. `block.initial_point`
+# holds PyMC's starting point by site name, and `init_to_value` initialises the VAR sites
+# there; for `shift` (absent from that dictionary), it falls back to NumPyro's default uniform
+# draw between −2 and 2. We run 4 chains of 1,000 draws after 1,000 warm-up iterations (2
+# chains of 50 draws after 200 warm-up iterations when `IMPULSO_DOCS_CI=1`).
 
 # %%
 if ci:
@@ -233,11 +231,11 @@ print(f"Divergent transitions: {int(mcmc.get_extra_fields()['diverging'].sum())}
 # %% [markdown]
 # ## Hand the posterior to `FittedVAR`
 #
-# NumPyro's samples carry no dimension names, and `FittedVAR.from_posterior` checks `B` and
-# `intercept` by dimension name. `block.posterior_from_samples` names the axes `chain` and
-# `draw`, gives each quantity the block records the dimension names and labels of the PyMC
-# model, and keeps your own sites, here `shift`, under their own names. Pass it the samples
-# grouped by chain.
+# `FittedVAR.from_posterior` checks `B` and `intercept` by dimension name, whereas NumPyro
+# arrays carry unnamed axes. Passing chain-grouped samples to `block.posterior_from_samples`
+# names the leading axes `chain` and `draw`, attaches PyMC's dimension names and coordinate
+# labels to each recorded quantity, and keeps custom sites (here `shift`) under their own
+# names.
 
 # %%
 samples = mcmc.get_samples(group_by_chain=True)
@@ -245,20 +243,19 @@ posterior = block.posterior_from_samples(samples)
 az.summary(posterior, var_names=["shift", "B", "intercept"])
 
 # %% [markdown]
-# The posterior of `shift` should sit near the true level shifts of −1.0 and 1.5 percentage
-# points, and `B` near the true coefficients in `A_true`. In smoke-render builds of these docs
-# the sampler runs only a few draws, so the numbers above are not representative there.
+# In a full 4-chain run, the posterior of `shift` centres near the true breaks of −1.0 and 1.5
+# percentage points, and `B` centres near `A_true` (CI smoke previews run only 50 draws per
+# chain and are less precise).
 #
-# `FittedVAR.from_posterior` also needs a `VARData`: the series the block received, with the
-# `endog_names` the block was compiled with. Here the block received a different shift-free
-# series at every draw, because the series depends on `shift`. We pass the shift-free series
-# at the posterior mean of `shift`. Impulse responses do not read the series' values;
-# forecasts and historical decompositions do, and they then describe the shift-free series,
-# not the observed series.
+# `FittedVAR.from_posterior` also requires a `VARData` matching the block's `endog_names`.
+# Because `shift_free` varied with `shift` across draws, we supply the shift-free series at the
+# posterior mean of `shift`. Impulse responses use only posterior parameters, whereas forecasts
+# and historical decompositions condition on that `VARData` and therefore describe the
+# shift-free series.
 #
-# Pass `error_dist=spec.resolved_error_dist` as well; the docstring of
-# {py:meth}`CompiledNumPyroBlock.posterior_from_samples <impulso.numpyro_block.CompiledNumPyroBlock.posterior_from_samples>`
-# says why.
+# Pass `error_dist=spec.resolved_error_dist` so `FittedVAR` preserves heavy-tailed error
+# settings when present; see
+# {py:meth}`CompiledNumPyroBlock.posterior_from_samples <impulso.numpyro_block.CompiledNumPyroBlock.posterior_from_samples>`.
 
 # %%
 shift_mean = np.asarray(samples["shift"]).mean(axis=(0, 1))
@@ -269,14 +266,16 @@ fitted
 # %% [markdown]
 # ## Impulse responses
 #
-# From here every tool of `FittedVAR` works as it does after `VAR.fit`. We identify the
-# structural shocks with a Cholesky ordering, output growth first, and plot the response of
-# each series to a one-standard-deviation shock in each series over 12 quarters. The shaded
-# band is the 89 % highest-density interval. The dashed line is the true impulse response
-# of the simulated VAR, $A^h P$ at horizon $h$, where $P$ is the Cholesky factor of the true
-# innovation covariance $\Sigma$.
+# From here, every `FittedVAR` method works identically to `VAR.fit`. Because reduced-form
+# innovations $\varepsilon_t$ covary within a quarter, isolating structural shocks requires an
+# identification scheme. A **Cholesky factorisation** of $\Sigma$ with output growth ordered
+# first lets an output-growth shock move inflation contemporaneously while ruling out
+# same-quarter feedback from inflation onto output growth. We plot the **impulse response** of
+# each series to a one-standard-deviation shock over 12 quarters: the shaded band shows the 89%
+# highest-density interval, and the dashed line shows the simulated truth $A^h P$ at horizon
+# $h$, where $P$ is the lower-triangular Cholesky factor of $\Sigma$.
 
-# %% mystnb={"image": {"alt": "Two-by-two grid of impulse responses over 12 quarters for output growth and inflation, with posterior median, 89% band and the true response as a dashed line."}}
+# %% mystnb={"image": {"alt": "Two-by-two grid of impulse responses over 12 quarters for output growth and inflation, with posterior median, 89% band, and the true response as a dashed line."}}
 horizon = 12
 irf = fitted.set_identification_strategy(Cholesky(ordering=names)).impulse_response(horizon=horizon)
 fig = irf.plot()
@@ -291,51 +290,50 @@ for i in range(2):  # response
 # %% [markdown]
 # ## Latent endogenous series
 #
-# A **latent endogenous series** is an endogenous series with no data: the VAR generates it
-# from its own equation. The compiled NumPyro block supports latent series as
-# `VAR.build_in_model` does, through `latent_names` and `latent_init_sigma`. Four things change
-# from this tutorial:
+# A **latent endogenous series** has no observed data; the VAR generates it from its own
+# equation. Compiled NumPyro blocks support latent series via `latent_names` and
+# `latent_init_sigma`, matching `VAR.build_in_model`, with four additions:
 #
-# - The latent series come first in `endog_names`, and the series each call receives holds
-#   only the observed columns that follow them.
-# - Pass `n_endog_rows`, the number of rows of the series each call receives. JAX needs the
-#   length of the generated latent paths when it compiles them, and every call must then pass
-#   that many rows.
-# - Start the sampler with `init_to_value(values=block.initial_point)`. When a latent series'
-#   own-lag prior mean lies outside the stationary region, PyMC's initial point moves the lag
-#   coefficients inside it. For a latent series that is a stationary deviation, set its
-#   own-lag prior mean to 0 with `MinnesotaPrior(own_lag_mean=...)`.
-# - The `VARData` for `FittedVAR.from_posterior` needs a column for each latent series, ahead
-#   of the observed columns, such as the posterior mean of the recorded `latent` paths.
+# - List latent series first in `endog_names`, and pass only the trailing observed columns to
+#   `block`.
+# - Pass `n_endog_rows` (the row count of `endog`), because JAX requires a static length when
+#   compiling generated latent paths; every call must match that length.
+# - Initialise the sampler with `init_to_value(values=block.initial_point)`. When the own-lag
+#   prior mean of a latent series lies outside the stationary region (where generated paths stay
+#   bounded instead of exploding), PyMC's starting point moves the lag coefficients inside it.
+#   For a stationary latent deviation, set its own-lag prior mean to 0 via
+#   `MinnesotaPrior(own_lag_mean=...)`.
+# - Give `FittedVAR.from_posterior` a `VARData` with a plug-in column for each latent series
+#   ahead of the observed columns, such as the posterior mean of `latent`.
 #
-# The block keeps the latent block of the lag coefficients stationary as PyMC does. With one
-# latent series and one lag, the latent series' own lag has a Normal prior truncated to
-# (−1, 1). In every other case the `latent_stationarity` Potential makes the log-density minus
-# infinity outside the stationary region. The Potential does not run on a TPU; the docstring of
-# {py:meth}`VAR.compile_for_numpyro <impulso.spec.VAR.compile_for_numpyro>` says why.
+# As in PyMC, the block constrains the latent-on-latent lag coefficients to the stationary
+# region. With one latent series and one lag, the latent own lag gets a Normal prior truncated
+# to (−1, 1). Otherwise, the `latent_stationarity` PyMC Potential sets the log-density to
+# $-\infty$ outside the stationary region via a non-symmetric eigendecomposition, which JAX
+# does not support on TPUs; see
+# {py:meth}`VAR.compile_for_numpyro <impulso.spec.VAR.compile_for_numpyro>`.
 #
 # ## What the compiled NumPyro block cannot do
 #
-# - **Prior predictive sampling of the VAR.** The VAR's sample sites have no NumPyro
-#   distribution to draw from, so `numpyro.infer.Predictive` cannot draw the VAR's parameters
-#   from the prior.
-# - **`numpyro.handlers.do` on the VAR's parameters.** `do` ignores recorded quantities such as
-#   `B`, and it cannot remove a parameter's prior from the compiled log-density.
-# - **Exogenous regressors that change between calls.** `exog` is fixed at compile time.
-# - **The refusals of the embedded path.** As with `VAR.build_in_model` on a symbolic series,
-#   the VAR needs an integer `lags`, constant volatility, and Gaussian errors when it has latent
-#   series.
+# - **Prior predictive sampling of the VAR:** Unconstrained sample sites carry no NumPyro prior
+#   distribution, so `numpyro.infer.Predictive` cannot draw VAR parameters from the prior.
+# - **`numpyro.handlers.do` on VAR parameters:** `do` ignores deterministic quantities such as
+#   `B` and cannot strip a parameter's prior from the compiled log-density.
+# - **Varying exogenous regressors:** `exog` is fixed at compile time.
+# - **Embedded-path restrictions:** Because `endog` is symbolic at compile time, the VAR
+#   requires an integer `lags`, constant volatility, `endog_scales`, and (with latent series)
+#   Gaussian errors.
 #
 # ## Summary
 #
 # 1. **Compile** the VAR once with `VAR.compile_for_numpyro`, outside the NumPyro model.
-# 2. **Call** the compiled NumPyro block inside the NumPyro model with the endogenous series,
-#    observed or computed by the model.
-# 3. **Sample** with NumPyro's NUTS, starting at `block.initial_point`.
-# 4. **Convert** the samples with `block.posterior_from_samples` and wrap them with
-#    `FittedVAR.from_posterior`, passing a `VARData` and `error_dist=spec.resolved_error_dist`.
-# 5. **Analyse** with the usual tools: impulse responses, forecasts, forecast error variance
-#    decompositions and historical decompositions.
+# 2. **Call** the compiled block inside NumPyro on observed or model-computed endogenous
+#    series.
+# 3. **Sample** with NumPyro's NUTS, initialising at `block.initial_point`.
+# 4. **Convert** chain-grouped draws with `block.posterior_from_samples` and wrap them via
+#    `FittedVAR.from_posterior`, passing `VARData` and `error_dist=spec.resolved_error_dist`.
+# 5. **Analyse** with `FittedVAR` tools: impulse responses, forecasts, forecast error variance
+#    decompositions, and historical decompositions.
 #
-# ADR-0018 records why the VAR reaches NumPyro by compilation from PyMC rather than through a
-# second implementation written in NumPyro.
+# ADR-0018 explains why Impulso compiles the PyMC definition to JAX rather than maintaining a
+# second VAR implementation in NumPyro.
