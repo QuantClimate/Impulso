@@ -82,6 +82,7 @@ tutorials/monetary-policy
 tutorials/proxy-svar
 tutorials/post-march-2020
 tutorials/scenario-analysis
+tutorials/el-nino-commodity-prices
 ```
 
 ```{toctree}
