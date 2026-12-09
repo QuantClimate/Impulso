@@ -90,12 +90,12 @@ plotting.use_ledger_style()
 # **El Niño** and **La Niña** are the warm and cold phases of the El Niño–Southern Oscillation
 # (ENSO), a coupled swing in equatorial Pacific sea-surface temperatures and air pressure that
 # recurs every 2 to 7 years and lasts 9 to 12 months. During El Niño, warm surface water spreads
-# across the central and eastern Pacific, weakening the trade winds and lowering air pressure in
-# the east relative to Indonesia and northern Australia. That shift moves global rainfall belts:
-# El Niño brings drought to South and Southeast Asia, India, and Australia, whereas La Niña
-# dries major growing regions in the southern United States, southern Brazil, and Argentina.
-# Because harvests depend on that rain, Brunner {cite:p}`brunner2002` measured how strongly
-# Pacific swings move world food prices.
+# across the central and eastern Pacific. The winds that normally blow steadily westward along the
+# equator weaken, and air pressure falls in the east relative to Indonesia and northern Australia.
+# That shift moves global rainfall belts: El Niño brings drought to South and Southeast Asia,
+# India, and Australia, whereas La Niña dries major growing regions in the southern United States,
+# southern Brazil, and Argentina. Because harvests depend on that rain, Brunner
+# {cite:p}`brunner2002` measured how strongly Pacific swings move world food prices.
 #
 # No single gauge captures both ocean and atmosphere. Climate agencies track sea-surface
 # temperature anomalies (departures in °C from a 1991–2020 seasonal baseline) in equatorial
