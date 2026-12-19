@@ -21,6 +21,12 @@ if TYPE_CHECKING:
     from impulso.fitted import FittedVAR
     from impulso.identification import Cholesky, LongRunRestriction, ProxySVAR, SignRestriction, ZeroSignRestriction
     from impulso.identified import IdentifiedVAR
+    from impulso.mixed_frequency import (
+        Aggregation,
+        FittedMixedFrequencyVAR,
+        MixedFrequencyData,
+        MixedFrequencyVAR,
+    )
     from impulso.observation import Gaussian, StudentT
     from impulso.priors import MinnesotaPrior, NIWPrior
     from impulso.protocols import ErrorDistribution, VolatilityProcess
@@ -37,6 +43,7 @@ if TYPE_CHECKING:
         IntegrationOrderResult,
         IRFResult,
         LagOrderResult,
+        LatentSeriesResult,
         ScenarioResult,
         StationarityTestResult,
         SVForecastResult,
@@ -52,6 +59,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "VAR",
+    "Aggregation",
     "Cholesky",
     "CointegrationTestResult",
     "ConditionalForecastResult",
@@ -63,6 +71,7 @@ __all__ = [
     "ErrorDistribution",
     "EvidenceComparison",
     "FEVDResult",
+    "FittedMixedFrequencyVAR",
     "FittedSV",
     "FittedVAR",
     "ForecastResult",
@@ -75,8 +84,11 @@ __all__ = [
     "InnovationScalePrior",
     "IntegrationOrderResult",
     "LagOrderResult",
+    "LatentSeriesResult",
     "LongRunRestriction",
     "MinnesotaPrior",
+    "MixedFrequencyData",
+    "MixedFrequencyVAR",
     "ModelEvidence",
     "NIWPrior",
     "NUTSSampler",
@@ -113,6 +125,10 @@ __all__ = [
 
 _LAZY_IMPORTS: dict[str, str] = {
     "FittedVAR": "impulso.fitted",
+    "FittedMixedFrequencyVAR": "impulso.mixed_frequency",
+    "Aggregation": "impulso.mixed_frequency",
+    "MixedFrequencyData": "impulso.mixed_frequency",
+    "MixedFrequencyVAR": "impulso.mixed_frequency",
     "IdentifiedVAR": "impulso.identified",
     "Cholesky": "impulso.identification",
     "LongRunRestriction": "impulso.identification",
@@ -140,6 +156,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "HistoricalDecompositionResult": "impulso.results",
     "HDIResult": "impulso.results",
     "LagOrderResult": "impulso.results",
+    "LatentSeriesResult": "impulso.results",
     "StationarityTestResult": "impulso.results",
     "CointegrationTestResult": "impulso.results",
     "IntegrationOrderResult": "impulso.results",
@@ -247,6 +264,7 @@ def enable_runtime_checks() -> None:
     import impulso.data
     import impulso.fitted
     import impulso.identified
+    import impulso.mixed_frequency
     import impulso.spec
     import impulso.sv.data
     import impulso.sv.fitted
@@ -258,6 +276,7 @@ def enable_runtime_checks() -> None:
         impulso.spec,
         impulso.fitted,
         impulso.identified,
+        impulso.mixed_frequency,
         impulso.sv.data,
         impulso.sv.spec,
         impulso.sv.fitted,
