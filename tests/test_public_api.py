@@ -272,3 +272,13 @@ class TestForecastScorePublicAPI:
 
         assert ForecastScoreResult is Direct
         assert "ForecastScoreResult" in impulso.__all__
+
+
+class TestVolatilityBreakPublicAPI:
+    def test_volatility_break_importable(self):
+        import impulso
+        from impulso import VolatilityBreak
+        from impulso.conjugate_volatility import VolatilityBreak as Direct
+
+        assert VolatilityBreak is Direct
+        assert "VolatilityBreak" in impulso.__all__

@@ -8,6 +8,7 @@ Add a new entry only for a method or field that is public API. Never add dead co
 _ = None
 
 # impulso.data / impulso.sv.data / impulso.mixed_frequency
+_.from_date
 _.from_df
 _.from_series
 _.from_xarray

@@ -48,5 +48,6 @@ on the [volatility](volatility.md) page.
    :nosignatures:
 
    ConjugateVolatility
+   VolatilityBreak
    PandemicBreak
 ```
