@@ -721,3 +721,66 @@ class TestShockMatrixCache:
         assert swapped.shock_names == ["y2", "y1"]
         assert not np.array_equal(swapped.shock_matrix().values, P_original)
         np.testing.assert_array_equal(identified_cholesky.shock_matrix().values, P_original)
+
+
+class TestCumulativeIRF:
+    def test_cumulative_irf_matches_per_draw_cumsum(self, identified_cholesky):
+        raw = identified_cholesky.impulse_response(horizon=8)
+        cum = identified_cholesky.impulse_response(horizon=8, cumulative=True)
+
+        assert raw.cumulative is False
+        assert cum.cumulative is True
+
+        raw_draws = raw.idata.posterior_predictive["irf"].values
+        cum_draws = cum.idata.posterior_predictive["irf"].values
+        np.testing.assert_allclose(cum_draws, np.cumsum(raw_draws, axis=2), atol=1e-12)
+        # Impact horizon h=0 is identical
+        np.testing.assert_allclose(cum_draws[:, :, 0, :, :], raw_draws[:, :, 0, :, :], atol=1e-12)
+
+    def test_cumulative_irf_converges_to_long_run_multiplier_times_P(self, identified_cholesky):
+        from impulso._linalg import lag_matrices
+        from impulso._posterior import coefficient_draws, posterior_dataset
+
+        cum = identified_cholesky.impulse_response(horizon=80, cumulative=True)
+        cum_draws = cum.idata.posterior_predictive["irf"].values[:, :, -1, :, :]
+
+        B_draws = coefficient_draws(posterior_dataset(identified_cholesky.idata))
+        A1 = lag_matrices(B_draws, 1)[0]
+        spectral_radius = np.max(np.abs(np.linalg.eigvals(A1)), axis=-1)
+        stable = spectral_radius < 0.85
+        assert stable.any()
+
+        eye = np.eye(2)[None, None, :, :]
+        C1 = np.linalg.inv(eye - A1)
+        P = identified_cholesky.shock_matrix().values
+        expected_theta1 = C1 @ P
+
+        np.testing.assert_allclose(cum_draws[stable], expected_theta1[stable], atol=1e-4)
+
+    def test_cumulative_irf_with_time_varying_at_all(self, synthetic_idata_2v, var_data_2v):
+        from impulso.volatility import Constant
+
+        # Construct a minimal time-varying stub using Constant's posterior with a time axis
+        class _TimeVaryingConst(Constant):
+            is_time_varying: bool = True
+
+            def cholesky_path(self, posterior, T):
+                L = posterior["L"].values
+                return np.broadcast_to(L[:, :, None, :, :], (*L.shape[:2], T, *L.shape[2:])).copy()
+
+        fitted = FittedVAR(
+            idata=synthetic_idata_2v,
+            n_lags=1,
+            data=var_data_2v,
+            var_names=["y1", "y2"],
+            volatility=_TimeVaryingConst(),
+        )
+        identified = fitted.set_identification_strategy(Cholesky(ordering=["y1", "y2"]))
+        raw = identified.impulse_response(horizon=4, at="all")
+        cum = identified.impulse_response(horizon=4, at="all", cumulative=True)
+
+        assert cum.cumulative is True
+        raw_draws = raw.idata.posterior_predictive["irf"].values
+        cum_draws = cum.idata.posterior_predictive["irf"].values
+        assert cum_draws.ndim == 6
+        np.testing.assert_allclose(cum_draws, np.cumsum(raw_draws, axis=3), atol=1e-12)
