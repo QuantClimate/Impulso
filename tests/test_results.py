@@ -459,3 +459,103 @@ def test_hdi_forwards_prob(make_result):
     assert (wide.lower.values <= narrow.lower.values).all()
     assert (narrow.upper.values <= wide.upper.values).all()
     assert ((wide.upper - wide.lower).values > (narrow.upper - narrow.lower).values).all()
+
+
+class TestForecastTailRiskQueries:
+    def _make_deterministic_forecast(self) -> ForecastResult:
+        # 1 chain x 100 draws: values 1..100 for gdp, -50..49 for cpi at every step
+        draws_gdp = np.arange(1.0, 101.0)
+        draws_cpi = np.arange(-50.0, 50.0)
+        arr = np.zeros((1, 100, 3, 2))
+        for step in range(3):
+            arr[0, :, step, 0] = draws_gdp + step * 10.0
+            arr[0, :, step, 1] = draws_cpi
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": ["gdp", "cpi"]})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        return ForecastResult(idata=idata, steps=3, var_names=["gdp", "cpi"])
+
+    def test_scalar_and_sequence_quantiles(self):
+        res = self._make_deterministic_forecast()
+        q50 = res.quantile(0.5)
+        assert list(q50.columns) == ["gdp", "cpi"]
+        assert q50.index.name == "step"
+        np.testing.assert_allclose(q50.values, res.median().values)
+
+        qs = res.quantile([0.05, 0.5, 0.95])
+        assert isinstance(qs.columns, pd.MultiIndex)
+        assert list(qs.columns.names) == ["variable", "quantile"]
+        assert (qs[("gdp", 0.05)] < qs[("gdp", 0.5)]).all()
+        assert (qs[("gdp", 0.5)] < qs[("gdp", 0.95)]).all()
+
+    def test_expected_shortfall_lower_and_upper(self):
+        res = self._make_deterministic_forecast()
+        es_low = res.expected_shortfall(0.05, tail="lower")
+        es_high = res.expected_shortfall(0.05, tail="upper")
+        q05 = res.quantile(0.05)
+        q95 = res.quantile(0.95)
+
+        # For 1..100, lowest 5 draws are [1, 2, 3, 4, 5] -> mean = 3.0; highest 5 are [96..100] -> mean = 98.0
+        np.testing.assert_allclose(es_low["gdp"].iloc[0], 3.0)
+        np.testing.assert_allclose(es_high["gdp"].iloc[0], 98.0)
+        assert (es_low.values <= q05.values).all()
+        assert (es_high.values >= q95.values).all()
+
+    def test_prob_exceeds_and_prob_below_scalar_and_mapping(self):
+        res = self._make_deterministic_forecast()
+        # For cpi = -50..49: 49 values > 0, 50 values < 0, 1 value == 0
+        above = res.prob_exceeds(0.0)
+        below = res.prob_below(0.0)
+        np.testing.assert_allclose(above["cpi"], 0.49)
+        np.testing.assert_allclose(below["cpi"], 0.50)
+        np.testing.assert_allclose(above["gdp"], 1.0)
+        np.testing.assert_allclose(below["gdp"], 0.0)
+
+        mapped = res.prob_exceeds({"gdp": 50.0, "cpi": 25.0})
+        assert list(mapped.columns) == ["gdp", "cpi"]
+        np.testing.assert_allclose(mapped["gdp"].iloc[0], 0.50)
+        np.testing.assert_allclose(mapped["cpi"].iloc[0], 0.24)
+
+        subset_below = res.prob_below({"cpi": 0.0})
+        assert list(subset_below.columns) == ["cpi"]
+        np.testing.assert_allclose(subset_below["cpi"], 0.50)
+
+    def test_conditional_forecast_and_scenario_support_tail_queries_with_hard_pin(self):
+        from impulso.results import ScenarioResult
+
+        rng = np.random.default_rng(10)
+        arr = rng.standard_normal((2, 40, 3, 2))
+        arr[:, :, :, 1] = 2.5  # hard-pinned variable
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": ["y1", "y2"]})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        cond = ConditionalForecastResult(idata=idata, steps=3, var_names=["y1", "y2"])
+        scen = ScenarioResult(idata=idata, steps=3, var_names=["y1", "y2"])
+
+        for result in (cond, scen):
+            np.testing.assert_allclose(result.quantile(0.05)["y2"], 2.5)
+            np.testing.assert_allclose(result.expected_shortfall(0.05, tail="lower")["y2"], 2.5)
+            np.testing.assert_allclose(result.expected_shortfall(0.05, tail="upper")["y2"], 2.5)
+            np.testing.assert_allclose(result.prob_exceeds({"y2": 2.0})["y2"], 1.0)
+            np.testing.assert_allclose(result.prob_below({"y2": 2.0})["y2"], 0.0)
+
+    def test_validation_errors(self):
+        res = self._make_deterministic_forecast()
+        with pytest.raises(ValueError, match="quantile q"):
+            res.quantile(1.5)
+        with pytest.raises(ValueError, match="at least one"):
+            res.quantile([])
+        with pytest.raises(ValueError, match="invalid values"):
+            res.quantile([0.1, -0.2])
+        with pytest.raises(ValueError, match="alpha"):
+            res.expected_shortfall(0.0)
+        with pytest.raises(ValueError, match="alpha"):
+            res.expected_shortfall(1.0)
+        with pytest.raises(ValueError, match="tail"):
+            res.expected_shortfall(0.05, tail="both")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="must not be empty"):
+            res.prob_exceeds({})
+        with pytest.raises(ValueError, match="Unknown variable"):
+            res.prob_exceeds({"missing": 1.0})
+        with pytest.raises(ValueError, match="finite"):
+            res.prob_below(np.nan)
+        with pytest.raises(ValueError, match="finite"):
+            res.prob_exceeds({"gdp": np.inf})

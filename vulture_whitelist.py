@@ -43,6 +43,10 @@ _.posterior_from_samples
 
 # impulso.results
 _.difference
+_.expected_shortfall
+_.prob_below
+_.prob_exceeds
+_.quantile
 _.summary
 null_hypothesis  # StationarityTestResult pydantic field
 _.conclusions

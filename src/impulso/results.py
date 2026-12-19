@@ -1,6 +1,7 @@
 """Result objects for VAR post-estimation output."""
 
 from abc import abstractmethod
+from collections.abc import Mapping, Sequence
 from typing import ClassVar, Literal
 
 import numpy as np
@@ -12,6 +13,115 @@ from pydantic import Field, model_validator
 from impulso._arviz_compat import InferenceDataLike, get_group_dataset, hdi_bounds
 from impulso._base import ImpulsoBaseModel
 from impulso.scenario import ShockPath, VariablePath
+
+
+def _forecast_draws(pp: xr.Dataset) -> np.ndarray:
+    """Return forecast draws reshaped to `(n_samples, steps, n_vars)`."""
+    da = pp["forecast"].transpose("chain", "draw", "step", "variable")
+    vals = np.asarray(da.values, dtype=np.float64)
+    return vals.reshape(-1, vals.shape[2], vals.shape[3])
+
+
+def _forecast_quantile(
+    pp: xr.Dataset,
+    var_names: list[str],
+    q: float | Sequence[float],
+) -> pd.DataFrame:
+    """Compute posterior predictive quantiles for forecast draws."""
+    draws = _forecast_draws(pp)
+    steps = draws.shape[1]
+    index = pd.RangeIndex(steps, name="step")
+
+    if isinstance(q, (int, float, np.floating, np.integer)):
+        qf = float(q)
+        if not (0.0 <= qf <= 1.0):
+            raise ValueError(f"quantile q must lie in [0, 1], got {qf}.")
+        vals = np.quantile(draws, qf, axis=0)
+        return pd.DataFrame(vals, index=index, columns=var_names)
+
+    qs = [float(item) for item in q]
+    if not qs:
+        raise ValueError("q must contain at least one quantile level.")
+    invalid = [item for item in qs if not (0.0 <= item <= 1.0)]
+    if invalid:
+        raise ValueError(f"All quantile levels must lie in [0, 1], got invalid values: {invalid}.")
+
+    # np.quantile returns shape (len(qs), steps, n_vars) -> transpose to (steps, n_vars, len(qs))
+    vals = np.quantile(draws, qs, axis=0).transpose(1, 2, 0)
+    columns = pd.MultiIndex.from_product([var_names, qs], names=["variable", "quantile"])
+    return pd.DataFrame(vals.reshape(steps, -1), index=index, columns=columns)
+
+
+def _forecast_expected_shortfall(
+    pp: xr.Dataset,
+    var_names: list[str],
+    alpha: float = 0.05,
+    *,
+    tail: Literal["lower", "upper"] = "lower",
+) -> pd.DataFrame:
+    """Compute empirical expected shortfall (tail conditional expectation) on forecast draws."""
+    alpha_f = float(alpha)
+    if not (0.0 < alpha_f < 1.0):
+        raise ValueError(f"alpha must lie strictly in (0, 1), got {alpha_f}.")
+    if tail not in ("lower", "upper"):
+        raise ValueError(f"tail must be 'lower' or 'upper', got {tail!r}.")
+
+    draws = _forecast_draws(pp)
+    steps, n_vars = draws.shape[1], draws.shape[2]
+    if tail == "lower":
+        cutoff = np.quantile(draws, alpha_f, axis=0)
+        mask = draws <= cutoff[np.newaxis, :, :]
+    else:
+        cutoff = np.quantile(draws, 1.0 - alpha_f, axis=0)
+        mask = draws >= cutoff[np.newaxis, :, :]
+
+    es = np.empty((steps, n_vars), dtype=np.float64)
+    for h in range(steps):
+        for j in range(n_vars):
+            es[h, j] = float(draws[mask[:, h, j], h, j].mean())
+
+    return pd.DataFrame(es, index=pd.RangeIndex(steps, name="step"), columns=var_names)
+
+
+def _forecast_threshold_prob(
+    pp: xr.Dataset,
+    var_names: list[str],
+    threshold: float | Mapping[str, float],
+    *,
+    direction: Literal["above", "below"],
+) -> pd.DataFrame:
+    """Compute empirical exceedance or shortfall probabilities P(Y > tau) / P(Y < tau)."""
+    draws = _forecast_draws(pp)
+    steps = draws.shape[1]
+    index = pd.RangeIndex(steps, name="step")
+
+    if isinstance(threshold, Mapping):
+        if not threshold:
+            raise ValueError("threshold mapping must not be empty.")
+        unknown = [name for name in threshold if name not in var_names]
+        if unknown:
+            formatted = ", ".join(repr(u) for u in unknown)
+            raise ValueError(f"Unknown variable(s) in threshold: {formatted}. Available: {var_names}.")
+        cols = list(threshold.keys())
+        col_indices = [var_names.index(name) for name in cols]
+        taus = np.array([float(threshold[name]) for name in cols], dtype=np.float64)
+        if not np.isfinite(taus).all():
+            raise ValueError("All thresholds must be finite numbers.")
+        selected = draws[:, :, col_indices]
+    else:
+        tau = float(threshold)
+        if not np.isfinite(tau):
+            raise ValueError(f"threshold must be finite, got {tau}.")
+        cols = list(var_names)
+        taus = np.full(len(cols), tau, dtype=np.float64)
+        selected = draws
+
+    if direction == "above":
+        probs = (selected > taus[np.newaxis, np.newaxis, :]).mean(axis=0)
+    else:
+        probs = (selected < taus[np.newaxis, np.newaxis, :]).mean(axis=0)
+
+    return pd.DataFrame(probs, index=index, columns=cols)
 
 
 def _wide_frame(da: xr.DataArray, row_dim: str, col_dim: str = "shock") -> pd.DataFrame:
@@ -206,6 +316,61 @@ class ForecastResult(VARResultBase):
         lower = pd.DataFrame(lower_da.values, columns=self.var_names)
         upper = pd.DataFrame(upper_da.values, columns=self.var_names)
         return HDIResult(lower=lower, upper=upper, prob=prob)
+
+    def quantile(self, q: float | Sequence[float]) -> pd.DataFrame:
+        """Compute posterior predictive forecast quantiles (e.g. Value-at-Risk / Growth-at-Risk).
+
+        Args:
+            q: Single quantile level in `[0, 1]` (returns columns `var_names`)
+                or a sequence of levels (returns a `MultiIndex(['variable', 'quantile'])`).
+
+        Returns:
+            Step-indexed DataFrame of forecast quantiles.
+        """
+        return _forecast_quantile(self._pp(), self.var_names, q)
+
+    def expected_shortfall(
+        self,
+        alpha: float = 0.05,
+        *,
+        tail: Literal["lower", "upper"] = "lower",
+    ) -> pd.DataFrame:
+        """Compute posterior predictive expected shortfall (CVaR / tail conditional expectation).
+
+        Args:
+            alpha: Tail probability mass strictly in `(0, 1)`. Default `0.05`.
+            tail: `"lower"` computes `E[Y | Y <= q_alpha]` (downside risk such as
+                Growth-at-Risk); `"upper"` computes `E[Y | Y >= q_{1 - alpha}]`
+                (upside risk such as extreme inflation or temperature).
+
+        Returns:
+            Step-indexed DataFrame of expected shortfall values per variable.
+        """
+        return _forecast_expected_shortfall(self._pp(), self.var_names, alpha=alpha, tail=tail)
+
+    def prob_exceeds(self, threshold: float | Mapping[str, float]) -> pd.DataFrame:
+        """Posterior predictive probability `P(Y_{h, i} > threshold)` at each step.
+
+        Args:
+            threshold: Scalar applied to all variables, or mapping of
+                `{variable_name: threshold}` for selected variables.
+
+        Returns:
+            Step-indexed DataFrame of exceedance probabilities in `[0, 1]`.
+        """
+        return _forecast_threshold_prob(self._pp(), self.var_names, threshold, direction="above")
+
+    def prob_below(self, threshold: float | Mapping[str, float]) -> pd.DataFrame:
+        """Posterior predictive probability `P(Y_{h, i} < threshold)` at each step.
+
+        Args:
+            threshold: Scalar applied to all variables, or mapping of
+                `{variable_name: threshold}` for selected variables.
+
+        Returns:
+            Step-indexed DataFrame of shortfall probabilities in `[0, 1]`.
+        """
+        return _forecast_threshold_prob(self._pp(), self.var_names, threshold, direction="below")
 
     def to_dataframe(self) -> pd.DataFrame:
         """Posterior median forecast as a wide DataFrame.
@@ -521,6 +686,59 @@ class ConditionalForecastResult(VARResultBase):
         lower = pd.DataFrame(lower_da.values, columns=self.var_names)
         upper = pd.DataFrame(upper_da.values, columns=self.var_names)
         return HDIResult(lower=lower, upper=upper, prob=prob)
+
+    def quantile(self, q: float | Sequence[float]) -> pd.DataFrame:
+        """Compute conditional forecast quantiles (Value-at-Risk / Growth-at-Risk).
+
+        Args:
+            q: Single quantile level in `[0, 1]` or sequence of quantile levels.
+
+        Returns:
+            Step-indexed DataFrame of conditional forecast quantiles.
+        """
+        return _forecast_quantile(self._pp(), self.var_names, q)
+
+    def expected_shortfall(
+        self,
+        alpha: float = 0.05,
+        *,
+        tail: Literal["lower", "upper"] = "lower",
+    ) -> pd.DataFrame:
+        """Compute conditional forecast expected shortfall (CVaR).
+
+        Args:
+            alpha: Tail probability mass strictly in `(0, 1)`. Default `0.05`.
+            tail: `"lower"` for `E[Y | Y <= q_alpha]`, `"upper"` for
+                `E[Y | Y >= q_{1 - alpha}]`.
+
+        Returns:
+            Step-indexed DataFrame of expected shortfall values per variable.
+        """
+        return _forecast_expected_shortfall(self._pp(), self.var_names, alpha=alpha, tail=tail)
+
+    def prob_exceeds(self, threshold: float | Mapping[str, float]) -> pd.DataFrame:
+        """Conditional forecast probability `P(Y_{h, i} > threshold)` at each step.
+
+        Args:
+            threshold: Scalar applied to all variables, or mapping of
+                `{variable_name: threshold}` for selected variables.
+
+        Returns:
+            Step-indexed DataFrame of exceedance probabilities in `[0, 1]`.
+        """
+        return _forecast_threshold_prob(self._pp(), self.var_names, threshold, direction="above")
+
+    def prob_below(self, threshold: float | Mapping[str, float]) -> pd.DataFrame:
+        """Conditional forecast probability `P(Y_{h, i} < threshold)` at each step.
+
+        Args:
+            threshold: Scalar applied to all variables, or mapping of
+                `{variable_name: threshold}` for selected variables.
+
+        Returns:
+            Step-indexed DataFrame of shortfall probabilities in `[0, 1]`.
+        """
+        return _forecast_threshold_prob(self._pp(), self.var_names, threshold, direction="below")
 
     def plausibility(self, prob: float = 0.89) -> dict[str, float]:
         """Posterior summary of the plausibility statistic.
