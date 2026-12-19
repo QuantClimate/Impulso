@@ -16,6 +16,7 @@ sidebar's **API** group.
 
 - [Priors](priors.md)
 - [Conjugate VAR](conjugate.md)
+- [Mixed-Frequency VAR](mixed_frequency.md)
 - [Volatility Processes](volatility.md)
 - [Observation Errors](observation.md)
 - [Samplers](samplers.md)

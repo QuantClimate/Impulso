@@ -55,3 +55,9 @@ _.compile_for_numpyro
 
 # impulso.sv.fitted.FittedSV
 _.log_volatility
+
+# impulso.mixed_frequency
+_.observed_mask
+_.missing_summary
+_.nowcast
+_.latent_series

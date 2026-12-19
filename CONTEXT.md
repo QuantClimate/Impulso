@@ -116,10 +116,22 @@ _Avoid_: calling it a Kullback–Leibler divergence under hard conditions — th
 **at**:
 The time-index parameter on time-varying queries: a specific index, the most recent slice, or the whole time axis. Ignored under constant volatility, where there is nothing to select.
 
-**Estimation paradigm (`VAR` vs `ConjugateVAR`)**:
-Two ways to estimate the reduced-form VAR: independent-Normal coefficient priors sampled by NUTS, or a conjugate Normal-Inverse-Wishart prior with closed-form posteriors and a Metropolis step on hyperparameters (Giannone et al. 2015). Both return a `FittedVAR`, so identification and forecasting are identical downstream.
-_Reader-facing shorthand_: "the conjugate VAR" (`ConjugateVAR`) vs "the NUTS VAR" (`VAR`) — the contrast axis is the mode of inference (closed-form vs MCMC).
+**Estimation paradigm (`VAR` vs `ConjugateVAR` vs `MixedFrequencyVAR`)**:
+Three ways to estimate the reduced-form VAR: independent-Normal coefficient priors sampled by NUTS (`VAR`), a conjugate Normal-Inverse-Wishart prior with closed-form posteriors and a Metropolis step on hyperparameters (`ConjugateVAR`, Giannone et al. 2015), or a conjugate state-space Gibbs sampler with an exact Durbin–Koopman simulation smoother for mixed-frequency and ragged-edge panels (`MixedFrequencyVAR`, Schorfheide & Song 2015). All three return a `FittedVAR` (or its subclass `FittedMixedFrequencyVAR`), so identification and structural analysis are identical downstream.
+_Reader-facing shorthand_: "the conjugate VAR" (`ConjugateVAR`), "the mixed-frequency VAR" (`MixedFrequencyVAR`), and "the NUTS VAR" (`VAR`).
 _Avoid_: "the Bayesian VAR" as if there were one estimator; name the paradigm.
+
+**Mixed-frequency data (`MixedFrequencyData`)**:
+The validated base-frequency data container for `MixedFrequencyVAR`. Unlike `VARData`, it permits `NaN` entries (representing intra-period unobserved dates, internal sensor gaps, staggered starts, or a trailing ragged edge) and attaches a linear temporal `Aggregation` rule to every variable. Infinities (`+/-inf`) are still rejected.
+
+**Temporal aggregation (`Aggregation`)**:
+The linear weight vector `w = (w_0, ..., w_{m-1})` linking latent base-frequency states to a lower-frequency observation `z_t = sum_l w_l y_{t-l}` — `"point"` (base frequency or end-of-period stock), `"quarterly_average"`, `"quarterly_sum"`, `"mariano_murasawa"`, or custom weights.
+
+**Ragged edge / Nowcast**:
+A **ragged edge** is a trailing calendar window at the end of a panel where higher-frequency indicators have already been published while one or more lower-frequency or lagged series remain unobserved. A **nowcast** (`FittedMixedFrequencyVAR.nowcast`) is the smoothed posterior distribution of the latent base-frequency values over that trailing ragged edge — distinct from an out-of-sample `forecast`, which steps past the final date `index[-1]`.
+
+**Simulation smoother**:
+The Durbin–Koopman (2002) state-space algorithm (with Koopman–Durbin 2000 univariate sequential updates) that draws a complete base-frequency path `Y* ~ p(Y | Z_obs, B, Sigma)` in one block while satisfying every point observation and temporal-aggregation constraint identically (`R_t = 0`).
 
 **NIW prior (`NIWPrior`)**:
 The conjugate Normal-Inverse-Wishart Minnesota prior consumed by `ConjugateVAR`, encoded via dummy observations. Distinct from `MinnesotaPrior`, which parameterises the independent-Normal prior for the NUTS path.
@@ -195,7 +207,7 @@ _Avoid_: "extra lags" without saying they are untested; "corrected for non-stati
 - An **IdentifiedVAR** computes **historical counterfactuals** and **structural scenarios** through the four-layer scenario engine (back out → constrain → solve → propagate); the solve layer is one function shared with the conditional forecast, and the propagate layer is one lag recursion shared with `forecast()`, the counterfactual paths and the **historical decomposition**'s baseline.
 - The **condition vocabulary** is consumed by all three scenario methods; each method accepts only the condition types legal for it and rejects the rest by type.
 - A **VAR** simulates its own **prior predictive** from the graph it would fit; a **FittedVAR** replicates the estimation sample as a **posterior predictive**, computed in NumPy from the posterior and the volatility seam so the conjugate estimator gets it for free (ADR-0011).
-- A **VAR** is estimated by NUTS; a **ConjugateVAR** is estimated analytically with a Metropolis step on hyperparameters. Both produce a **FittedVAR**.
+- A **VAR** is estimated by NUTS; a **ConjugateVAR** is estimated analytically with a Metropolis step on hyperparameters; a **MixedFrequencyVAR** alternates a Durbin–Koopman **simulation smoother** with conjugate NIW draws (and optional Metropolis-within-Gibbs on tightness). All three emit the shared **posterior schema** and produce a **FittedVAR** (with `FittedMixedFrequencyVAR` adding `latent_series()`, `nowcast()`, and per-draw terminal-state `forecast()`).
 - A **stationarity pretest** consumes `VARData` (endogenous block only), a DataFrame, or a Series, and produces a result object — never a modified dataset and never a specification. It sits *beside* the pipeline, not in it: nothing downstream of `VAR.fit()` reads its output.
 - **Integration order** feeds **cointegration rank**: the Johansen test is only meaningful for series that are individually integrated, and it is conditioned on a lag order that `select_lag_order` supplies.
 - A **FittedVAR** answers **Granger causality** queries on its own — the coefficients are reduced-form and carry no time dimension, so neither an identification scheme nor an `at` is involved. The query never refits; it selects which of the already-fitted lags are tested.

@@ -91,6 +91,7 @@ tutorials/scenario-analysis
 
 tutorials/stochastic-volatility
 tutorials/conjugate-var
+tutorials/mixed-frequency-var
 tutorials/var-in-numpyro
 ```
 
@@ -128,6 +129,7 @@ reference/stationarity
 reference/causality
 reference/priors
 reference/conjugate
+reference/mixed_frequency
 reference/volatility
 reference/observation
 reference/samplers

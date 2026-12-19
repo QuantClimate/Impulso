@@ -1193,3 +1193,63 @@ class SVForecastResult(VARResultBase):
         from impulso.plotting import plot_sv_forecast
 
         return plot_sv_forecast(self)
+
+
+class LatentSeriesResult(VARResultBase):
+    """Posterior draws of smoothed high-frequency series from a mixed-frequency VAR.
+
+    Produced by `FittedMixedFrequencyVAR.latent_series` (full sample or date
+    slice) and `FittedMixedFrequencyVAR.nowcast` (the ragged-edge tail).
+    Implements Impulso's result quartet (`median`, `hdi`, `to_dataframe`,
+    `plot`).
+
+    Attributes:
+        idata: InferenceData-schema container holding `'latent'` in
+            `posterior_predictive` with dims `(chain, draw, time, var)`.
+        var_names: Endogenous variable names in column order.
+        index: Base-frequency `DatetimeIndex` matching the `time` dimension.
+        observed: Optional `(T, n)` observed array (with `NaN` for missing
+            entries) rescaled to base-frequency units for visual overlay on
+            `plot()`.
+    """
+
+    var_names: list[str]
+    index: pd.DatetimeIndex = Field(repr=False)
+    observed: np.ndarray | None = Field(default=None, repr=False)
+
+    def median(self) -> pd.DataFrame:
+        """Posterior median of the smoothed base-frequency series.
+
+        Returns:
+            DataFrame indexed by `self.index` with columns `self.var_names`.
+        """
+        da = self._pp()["latent"]
+        med = da.median(dim=("chain", "draw")).values
+        return pd.DataFrame(med, index=self.index, columns=self.var_names)
+
+    def hdi(self, prob: float = 0.89) -> HDIResult:
+        """Highest-density interval of the smoothed base-frequency series.
+
+        Observed point entries are pinned identically across every draw, so
+        their lower and upper bounds collapse to the observed value.
+
+        Args:
+            prob: Probability mass for the HDI. Default 0.89.
+
+        Returns:
+            HDIResult with lower/upper DataFrames indexed by `self.index`.
+        """
+        lower_da, upper_da = hdi_bounds(self._pp()["latent"], prob)
+        lower = pd.DataFrame(lower_da.values, index=self.index, columns=self.var_names)
+        upper = pd.DataFrame(upper_da.values, index=self.index, columns=self.var_names)
+        return HDIResult(lower=lower, upper=upper, prob=prob)
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Posterior median as a wide DataFrame (passthrough to `median()`)."""
+        return self.median()
+
+    def plot(self) -> Figure:
+        """Plot smoothed base-frequency series with credible bands and observed markers."""
+        from impulso.plotting import plot_latent_series
+
+        return plot_latent_series(self)

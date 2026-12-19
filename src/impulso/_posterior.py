@@ -51,6 +51,9 @@ DEGREES_OF_FREEDOM = "nu"
 LATENT_PATHS = "latent"
 """Name of the generated latent-series paths, `(chain, draw, T, n_latent)`; present only with latent series."""
 
+LATENT_ENDOG = "y_latent"
+"""Name of the smoothed base-frequency endogenous paths, `(chain, draw, time, var)`; present on mixed-frequency fits."""
+
 
 def posterior_dataset(idata: InferenceDataLike) -> xr.Dataset:
     """The `posterior` group as an `xarray.Dataset`.
