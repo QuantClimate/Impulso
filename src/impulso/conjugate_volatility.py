@@ -28,6 +28,7 @@ from pydantic import Field
 from scipy import stats
 
 from impulso._base import ImpulsoModel
+from impulso._constants import Constants as C
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -36,10 +37,6 @@ if TYPE_CHECKING:
 # posterior variables the sampler packs. Kept in one place so the three stay in sync.
 _SCALE_KEYS: tuple[str, str, str] = ("s_march", "s_april", "s_may")
 _DECAY_KEY: str = "rho"
-
-# Beta(a, b) decay prior on rho: mode 0.8, sd 0.2 (Lenza-Primiceri, 2020).
-_RHO_BETA_A: float = 3.03568545
-_RHO_BETA_B: float = 1.50892136
 
 
 class _FrozenDist(Protocol):
@@ -223,7 +220,7 @@ class PandemicBreak(ConjugateVolatility):
     def hyperparameter_priors(self) -> dict[str, Prior1D]:
         outbreak = Prior1D(stats.pareto(b=1.0, scale=1.0))
         priors: dict[str, Prior1D] = dict.fromkeys(_SCALE_KEYS, outbreak)
-        priors[_DECAY_KEY] = Prior1D(stats.beta(a=_RHO_BETA_A, b=_RHO_BETA_B))
+        priors[_DECAY_KEY] = Prior1D(stats.beta(a=C.PANDEMIC_RHO_BETA_A, b=C.PANDEMIC_RHO_BETA_B))
         return priors
 
     def log_scales(self, theta: dict[str, float], T: int) -> np.ndarray:
