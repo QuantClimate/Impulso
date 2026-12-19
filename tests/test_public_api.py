@@ -262,3 +262,13 @@ class TestIdentificationPublicAPI:
         import impulso
 
         assert "LongRunRestriction" in impulso.__all__
+
+
+class TestForecastScorePublicAPI:
+    def test_forecast_score_result_importable(self):
+        import impulso
+        from impulso import ForecastScoreResult
+        from impulso.results import ForecastScoreResult as Direct
+
+        assert ForecastScoreResult is Direct
+        assert "ForecastScoreResult" in impulso.__all__
