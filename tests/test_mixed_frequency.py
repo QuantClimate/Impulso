@@ -508,3 +508,55 @@ class TestMixedFrequencyPublicAPI:
         ):
             assert name in impulso.__all__
             assert getattr(impulso, name) is not None
+
+
+class TestMixedFrequencyIngestion:
+    def test_from_df_accepts_period_index(self):
+        full_df, _, _ = _simulate_var1_panel(n_obs=24, seed=4)
+        mf_df = _make_mixed_frequency_df(full_df, ragged_tail=2)
+        mf_df.index = mf_df.index.to_period("M")
+
+        data = MixedFrequencyData.from_df(
+            mf_df,
+            endog=["fast", "slow"],
+            aggregations={"slow": "quarterly_average"},
+        )
+        assert isinstance(data.index, pd.DatetimeIndex)
+        assert data.endog.shape == (24, 2)
+        assert data.ragged_edge_start() is not None
+
+    def test_from_xarray_preserves_nans_and_aggregations(self):
+        import xarray as xr
+
+        full_df, _, _ = _simulate_var1_panel(n_obs=24, seed=5)
+        mf_df = _make_mixed_frequency_df(full_df, ragged_tail=2)
+        ds = xr.Dataset(
+            {
+                "fast": ("time", mf_df["fast"].to_numpy()),
+                "slow": ("time", mf_df["slow"].to_numpy()),
+            },
+            coords={"time": mf_df.index},
+        )
+        data = MixedFrequencyData.from_xarray(
+            ds,
+            endog=["fast", "slow"],
+            aggregations={"slow": "quarterly_average"},
+        )
+        assert data.endog.shape == (24, 2)
+        assert np.isnan(data.endog[-1, 1])
+        assert data.aggregations["slow"] == Aggregation.average(3)
+
+    def test_from_xarray_rejects_spatial_variable(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(6)
+        time = pd.date_range("2020-01-01", periods=12, freq="MS")
+        ds = xr.Dataset(
+            {
+                "fast": (("time", "lon"), rng.standard_normal((12, 2))),
+                "slow": ("time", rng.standard_normal(12)),
+            },
+            coords={"time": time, "lon": [10.0, 11.0]},
+        )
+        with pytest.raises(ValueError, match="must be 1-D"):
+            MixedFrequencyData.from_xarray(ds, endog=["fast", "slow"])

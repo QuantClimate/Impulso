@@ -6,7 +6,7 @@ external drivers. Build it from a pandas DataFrame or NumPy arrays.
 
 ## From a pandas DataFrame
 
-Pass a DataFrame with a `DatetimeIndex` to `VARData.from_df`:
+Pass a DataFrame with a `DatetimeIndex` or `PeriodIndex` (converted to period-start timestamps via `to_timestamp()`) to `VARData.from_df`:
 
 ```python
 import pandas as pd
@@ -15,6 +15,25 @@ from impulso import VARData
 df = pd.read_csv("macro_data.csv", index_col="date", parse_dates=True)
 data = VARData.from_df(df, endog=["gdp", "inflation", "rate"])
 ```
+
+## From an xarray Dataset
+
+Climate and reanalysis series (such as ERA5 or CMIP6 outputs) often live in `xarray.Dataset` objects. Once spatial or ensemble dimensions have been aggregated or selected down to 1-D series along the time axis, pass the dataset directly to `VARData.from_xarray` (or `MixedFrequencyData.from_xarray` for mixed-frequency panels with `NaN` gaps):
+
+```python
+from impulso import VARData
+
+# Spatially average a gridded dataset down to a 1-D time axis first
+regional = ds.mean(dim=("lat", "lon"))
+data = VARData.from_xarray(
+    regional,
+    endog=["temperature", "precipitation", "wind"],
+    exog=["radiative_forcing"],
+    time_dim="time",
+)
+```
+
+Standard `datetime64` coordinates and Gregorian-compatible `cftime` calendars (`noleap`, `365_day`, monthly `360_day`) are coerced to a `DatetimeIndex` automatically. If a non-standard `cftime` calendar contains dates without a Gregorian equivalent (such as daily `360_day` February 30), convert it first with `ds.convert_calendar("standard", align_on="year")` or resample to monthly frequency.
 
 ## With exogenous variables
 

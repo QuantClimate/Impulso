@@ -2,13 +2,17 @@
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 import pandas as pd
 from pydantic import Field, model_validator
 
 from impulso._base import ImpulsoBaseModel
+from impulso._time import coerce_datetime_index, extract_xarray_columns
+
+if TYPE_CHECKING:
+    import xarray as xr
 
 
 def _duplicates(names: Iterable[str]) -> list[str]:
@@ -222,15 +226,15 @@ class VARData(ImpulsoBaseModel):
         arrays that no longer match their names.
 
         Args:
-            df: DataFrame with a DatetimeIndex.
+            df: DataFrame with a `DatetimeIndex` or `PeriodIndex` (converted
+                to period-start timestamps via `to_timestamp()`).
             endog: Column names for endogenous variables.
             exog: Column names for exogenous variables (optional).
 
         Returns:
             Validated VARData instance.
         """
-        if not isinstance(df.index, pd.DatetimeIndex):
-            raise TypeError(f"DataFrame must have a DatetimeIndex, got {type(df.index).__name__}")
+        index = coerce_datetime_index(df.index)
 
         cls._validate_df_columns(df, endog, exog)
 
@@ -239,10 +243,50 @@ class VARData(ImpulsoBaseModel):
 
         return cls(
             endog=endog_arr,
-            endog_names=endog,
+            endog_names=list(endog),
             exog=exog_arr,
-            exog_names=exog,
-            index=df.index,
+            exog_names=list(exog) if exog is not None else None,
+            index=index,
+        )
+
+    @classmethod
+    def from_xarray(
+        cls,
+        ds: "xr.Dataset",
+        endog: list[str],
+        exog: list[str] | None = None,
+        *,
+        time_dim: str = "time",
+    ) -> Self:
+        """Construct `VARData` from an `xarray.Dataset`.
+
+        Each selected variable must be 1-D along `time_dim`; spatially gridded
+        or ensemble datasets (such as ERA5 or CMIP6 outputs) should be
+        aggregated or sliced to a single time series first. Standard
+        `datetime64` coordinates and `cftime` calendars whose dates exist in
+        the Gregorian calendar are coerced to a `pd.DatetimeIndex`.
+
+        Args:
+            ds: Source `xarray.Dataset` containing 1-D time series variables.
+            endog: Data-variable names for endogenous variables.
+            exog: Optional data-variable names for exogenous variables.
+            time_dim: Name of the time dimension and coordinate. Defaults to
+                `"time"`.
+
+        Returns:
+            Validated, read-only `VARData` instance.
+        """
+        endog_arr, index = extract_xarray_columns(ds, endog, time_dim=time_dim)
+        exog_arr = None
+        if exog is not None:
+            exog_arr, _ = extract_xarray_columns(ds, exog, time_dim=time_dim)
+
+        return cls(
+            endog=endog_arr,
+            endog_names=list(endog),
+            exog=exog_arr,
+            exog_names=list(exog) if exog is not None else None,
+            index=index,
         )
 
     @staticmethod
