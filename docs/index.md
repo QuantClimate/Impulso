@@ -92,6 +92,7 @@ tutorials/scenario-analysis
 tutorials/stochastic-volatility
 tutorials/conjugate-var
 tutorials/var-in-numpyro
+tutorials/factor-augmented-var
 ```
 
 ```{toctree}
