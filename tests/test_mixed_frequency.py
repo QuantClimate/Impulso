@@ -475,6 +475,25 @@ class TestMixedFrequencyVAREstimation:
                 mf_data=mf_data,
             )
 
+    def test_explosive_smoother_retries_exhaust_and_raise(self, monkeypatch):
+        """Exhausting MAX_EXPLOSIVE_RETRIES on non-finite smoother draws raises RuntimeError."""
+        import impulso._mf_sampler as mf_sampler
+        from impulso._constants import Constants as C
+
+        calls = 0
+
+        def _always_nan(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return np.full((12, 2), np.nan)
+
+        monkeypatch.setattr(mf_sampler, "durbin_koopman_draw", _always_nan)
+        full_df, _, _ = _simulate_var1_panel(n_obs=12, seed=1)
+        data = MixedFrequencyData.from_df(full_df, endog=["fast", "slow"])
+        with pytest.raises(RuntimeError, match="non-finite states"):
+            MixedFrequencyVAR(lags=1, prior=NIWPrior(own_lag_mean=0.0), draws=2, tune=0, seed=0).fit(data)
+        assert calls == C.MAX_EXPLOSIVE_RETRIES
+
 
 class TestMixedFrequencyPublicAPI:
     def test_exports_in_impulso_namespace(self):

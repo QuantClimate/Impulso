@@ -17,6 +17,8 @@ import numpy as np
 import pytest
 
 from impulso._simulation_smoother import (
+    ObservationStep,
+    _filter_step,
     build_observation_schedule,
     durbin_koopman_draw,
     kalman_smoother_mean,
@@ -272,6 +274,29 @@ class TestKalmanAndDurbinKoopmanSmoother:
         np.testing.assert_allclose(y_star[obs_v0, 0], endog_scaled[obs_v0, 0], rtol=1e-9, atol=0.0)
         for t in (2, 5, 8):
             np.testing.assert_allclose(y_star[t - 2 : t + 1, 1].mean(), endog_scaled[t, 1], rtol=1e-9, atol=0.0)
+
+    def test_filter_step_skips_redundant_zero_variance_observations(self):
+        """Duplicate unit and weighted rows have zero residual variance and are skipped safely."""
+        a = np.zeros(2, dtype=np.float64)
+        P = np.eye(2, dtype=np.float64)
+        # Row 0 pins x_0 = 1.5; row 1 duplicates x_0 (f == 0).
+        # Row 2 pins (x_0 + x_1)/2 = 2.0; row 3 duplicates it (f == 0).
+        H = np.array(
+            [
+                [1.0, 0.0],
+                [1.0, 0.0],
+                [0.5, 0.5],
+                [0.5, 0.5],
+            ],
+            dtype=np.float64,
+        )
+        z = np.array([1.5, 1.5, 2.0, 2.0], dtype=np.float64)
+        step = ObservationStep(H=H, z=z, unit_cols=np.array([0, 0, -1, -1], dtype=np.intp))
+
+        a_out, P_out, recs = _filter_step(a, P, step)
+        assert len(recs) == 2  # both redundant rows skipped
+        np.testing.assert_allclose(a_out, [1.5, 2.5], atol=1e-12)
+        np.testing.assert_allclose(P_out, np.zeros((2, 2)), atol=1e-12)
 
     def test_schedule_rejects_short_sample_and_weight_mismatch(self):
         endog = np.ones((2, 2))
