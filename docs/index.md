@@ -4,11 +4,7 @@
 
 ```python
 import pandas as pd
-from qc_core import plotting
-from impulso import VAR, VARData
-from impulso.identification import Cholesky
-
-plotting.use_ledger_style()
+from impulso import VAR, VARData, Cholesky
 
 # Load data
 df = pd.read_csv("macro_data.csv", index_col="date", parse_dates=True)
@@ -30,15 +26,15 @@ irf.plot()
 
 ## Features
 
-- **Validated data containers** — `VARData` catches shape mismatches, missing values, and type errors at construction time
-- **Immutable pipeline** — `VARData` -> `VAR` -> `FittedVAR` -> `IdentifiedVAR`, each stage frozen after creation
-- **Economist-friendly API** — think in variables and lags, not tensors and MCMC chains
-- **Minnesota prior** — smart defaults with tunable hyperparameters for shrinkage
-- **Automatic lag selection** — AIC, BIC, and Hannan-Quinn criteria
-- **PyMC backend** — full Bayesian estimation with the No-U-Turn Sampler (NUTS)
-- **Probabilistic forecasts** — posterior median, HDI credible intervals, pandas DataFrames
-- **Structural identification** — Cholesky and sign restriction schemes
-- **Built-in plotting** — IRF, FEVD, forecast, and historical decomposition plots
+- **Validated data containers** — `VARData` and `MixedFrequencyData` catch shape mismatches, invalid values, and type errors at construction time
+- **Immutable pipeline** — `VARData` -> `VAR` / `ConjugateVAR` / `MixedFrequencyVAR` -> `FittedVAR` -> `IdentifiedVAR`, each stage frozen after creation
+- **Economist-friendly API** — think in variables, lags, and shocks, not tensors and MCMC chains
+- **Multiple estimation paradigms** — NUTS MCMC via PyMC (`VAR`, with optional `nutpie`), closed-form conjugate NIW with marginal-likelihood model evidence (`ConjugateVAR`), and Durbin–Koopman mixed-frequency nowcasting (`MixedFrequencyVAR`)
+- **Minnesota priors & lag selection** — `MinnesotaPrior` and `NIWPrior` with tunable shrinkage plus AIC, BIC, and Hannan–Quinn lag order selection
+- **Volatility & heavy-tailed errors** — Clark-style `StochasticVolatility`, deterministic breaks (`PandemicBreak`), and robust `StudentT` observation errors
+- **Structural identification** — `Cholesky`, `SignRestriction`, `ZeroSignRestriction`, `LongRunRestriction`, and external-instrument `ProxySVAR`
+- **Forecasting & scenario analysis** — density and mean forecasts, Waggoner–Zha conditional forecasts, ADPRR structural scenarios with plausibility diagnostics, and historical counterfactuals
+- **Diagnostics & pretests** — ADF/KPSS/Johansen pretests, Granger causality & Toda–Yamamoto, prior/posterior predictive checks, and built-in plotting
 
 ## Installation
 
@@ -49,9 +45,12 @@ pip install impulso
 ## Learn more
 
 - [Quickstart tutorial](tutorials/quickstart.py) — fit your first Bayesian VAR
-- [Minnesota prior tutorial](tutorials/minnesota-prior.py) — understand and tune the default shrinkage
 - [Forecasting tutorial](tutorials/forecasting.py) — produce probabilistic forecasts
-- [Structural analysis tutorial](tutorials/structural-analysis.py) — impulse responses and variance decompositions
+- [Structural analysis tutorial](tutorials/structural-analysis.py) — atmospheric impulse responses and variance decompositions
+- [Oil supply news (`ProxySVAR`)](tutorials/proxy-svar.py) — external-instrument identification replicating Känzig (2021)
+- [Scenario analysis](tutorials/scenario-analysis.py) — counterfactuals, conditional forecasts, and ADPRR structural scenarios
+- [Mixed-frequency climate nowcasting](tutorials/mixed-frequency-var.py) — monthly/quarterly ERA5 panels with ragged edges
+- [Stationarity pitfalls in climate data](how-to/climate-pitfalls.md) — trends, anomalies, breaks, and cointegration
 - [API Reference](reference/index.md) — complete module documentation
 
 <!-- Sidebar grouping. `toctree_maxdepth = 0` in conf.py hands depth control to the
