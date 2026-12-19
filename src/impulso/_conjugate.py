@@ -34,8 +34,7 @@ import numpy as np
 from scipy.special import multigammaln  # ty: ignore[missing-module-member]
 from scipy.stats import invwishart
 
-# Diffuse prior variance on the intercept (GLP ``set_priors`` default ``Vc = 10e6``).
-_CONST_PRIOR_VAR: float = 10e6
+from impulso._constants import Constants as C
 
 
 def ar1_residual_sd(y: np.ndarray) -> np.ndarray:
@@ -170,7 +169,7 @@ def minnesota_dummies(
 
     # Block C: diffuse intercept prior.
     x_const = np.zeros((1, k))
-    x_const[0, 0] = 1.0 / np.sqrt(_CONST_PRIOR_VAR)
+    x_const[0, 0] = 1.0 / np.sqrt(C.CONJUGATE_INTERCEPT_PRIOR_VAR)
     y_const = np.zeros((1, n))
 
     x_blocks = [x_lag, x_cov, x_const]

@@ -33,6 +33,7 @@ from scipy.special import expit
 from scipy.stats import gamma as _gamma
 
 from impulso._conjugate import _rescale, ar1_residual_sd, draw_niw, log_marginal_likelihood, niw_posterior
+from impulso._constants import Constants as C
 from impulso._design import build_lag_design_matrix
 from impulso.priors import NIWPrior
 
@@ -154,7 +155,7 @@ def _param_specs(prior: NIWPrior, volatility: VolatilityEstimation | None) -> li
     return specs
 
 
-def _num_hessian(f, x: np.ndarray, eps: float = 1e-3) -> np.ndarray:
+def _num_hessian(f, x: np.ndarray, eps: float = C.HESSIAN_STEP) -> np.ndarray:
     """Central-difference Hessian of scalar ``f`` at ``x``."""
     d = x.size
     step = np.eye(d) * eps
@@ -174,7 +175,12 @@ def _num_hessian(f, x: np.ndarray, eps: float = 1e-3) -> np.ndarray:
     return hess
 
 
-def _laplace_cov(hess: np.ndarray, *, max_std: float = 3.0, min_var: float = 1e-4) -> np.ndarray:
+def _laplace_cov(
+    hess: np.ndarray,
+    *,
+    max_std: float = C.LAPLACE_MAX_STD,
+    min_var: float = C.LAPLACE_MIN_VAR,
+) -> np.ndarray:
     """Well-conditioned proposal covariance from a Hessian of the *negative* log target.
 
     The covariance eigenvalues are the reciprocal Hessian eigenvalues, but bounded to
@@ -322,7 +328,7 @@ def select_and_sample(  # noqa: C901
     chol = np.linalg.cholesky(cov)
 
     # --- random-walk Metropolis with light diminishing adaptation during tuning
-    target_acc = 0.25
+    target_acc = C.CONJUGATE_TARGET_MH_ACCEPTANCE
     step = 2.38 / np.sqrt(d)
     u = u_mode.copy()
     current = log_target(u)
@@ -335,7 +341,7 @@ def select_and_sample(  # noqa: C901
         if accept:
             u, current = proposal, cand
         if it < tune:
-            gain = min(0.1, 1.0 / (it + 1) ** 0.6)
+            gain = min(C.MH_ADAPT_MAX_GAIN, 1.0 / (it + 1) ** C.MH_ADAPT_DECAY_EXPONENT)
             step *= float(np.exp(gain * (float(accept) - target_acc)))
         else:
             kept[it - tune] = u

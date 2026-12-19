@@ -401,14 +401,14 @@ class TestExogPriorSigma:
 
     def test_floor_fires_on_a_numerically_flat_column(self, rng):
         """A column with negligible spread falls back to a level-derived scale."""
-        from impulso.spec import _EXOG_SD_FLOOR_FRACTION
+        from impulso._constants import Constants as C
 
         endog = rng.standard_normal((120, 2))
         col = (1.0 + 1e-13 * rng.standard_normal(120))[:, None]
         sigma = ar1_residual_sd(endog)
 
         got = _exog_prior_sigma(sigma, col, 100.0)
-        floor = _EXOG_SD_FLOOR_FRACTION * np.abs(col).max()
+        floor = C.EXOG_SD_FLOOR_FRACTION * np.abs(col).max()
         expected = 100.0 * np.outer(sigma, 1.0 / np.array([floor]))
 
         assert np.isfinite(got).all()

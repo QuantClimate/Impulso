@@ -41,12 +41,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from impulso._conjugate import _pd_factor
-
-# Relative innovation-variance tolerance below which an observation is treated
-# as already deterministically pinned by prior observations. Scaled by the
-# active state covariance scale (and ||h||^2) so tiny physical units are never
-# dropped silently.
-_REL_VAR_TOL: float = 1e-12
+from impulso._constants import Constants as C
 
 
 @dataclass(frozen=True)
@@ -283,7 +278,7 @@ def _filter_step(
             Ph = P[:, ucol].copy()
             f = float(Ph[ucol])
             ref = float(diag_before[ucol])
-            if f <= 0.0 or f <= _REL_VAR_TOL * ref:
+            if f <= 0.0 or f <= C.SMOOTHER_REL_VAR_TOL * ref:
                 continue
             k = Ph / f
             a += k * v
@@ -299,7 +294,7 @@ def _filter_step(
             Ph = P @ h
             f = float(h @ Ph)
             ref = float((h * h) @ diag_before)
-            if f <= 0.0 or f <= _REL_VAR_TOL * ref:
+            if f <= 0.0 or f <= C.SMOOTHER_REL_VAR_TOL * ref:
                 continue
             k = Ph / f
             a += k * v

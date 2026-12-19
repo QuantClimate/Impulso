@@ -24,12 +24,10 @@ import pandas as pd
 from pydantic import Field, field_validator, model_validator
 
 from impulso._base import ImpulsoBaseModel
+from impulso._constants import Constants as C
 
 if TYPE_CHECKING:
     from impulso.fitted import FittedVAR
-
-# math.exp overflows above log(finfo(float).max) ~= 709.78; clamp just below.
-_MAX_LOG_BAYES_FACTOR: float = 709.0
 
 
 def _response_digest(endog: np.ndarray, var_names: Sequence[str], n_lags: int) -> str:
@@ -116,9 +114,9 @@ class ModelEvidence(ImpulsoBaseModel):
 
 def _safe_exp(delta: float) -> float:
     """Exponentiate a log difference, saturating at `inf` / `0.0` instead of overflowing."""
-    if delta > _MAX_LOG_BAYES_FACTOR:
+    if delta > C.MAX_LOG_BAYES_FACTOR:
         return math.inf
-    if delta < -_MAX_LOG_BAYES_FACTOR:
+    if delta < -C.MAX_LOG_BAYES_FACTOR:
         return 0.0
     return math.exp(delta)
 

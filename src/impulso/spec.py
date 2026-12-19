@@ -10,6 +10,7 @@ from pydantic import Field, field_validator, model_validator
 
 from impulso._arviz_compat import InferenceDataLike
 from impulso._base import ImpulsoBaseModel, reject_untagged_prior
+from impulso._constants import Constants as C
 from impulso._design import build_lag_design_matrix
 from impulso._optional import require_all
 from impulso._posterior import COEFFICIENTS, DEGREES_OF_FREEDOM, EXOG_COEFFICIENTS, INTERCEPT, LATENT_PATHS
@@ -40,12 +41,6 @@ _ERROR_DIST_REGISTRY: dict[str, type] = {
     "gaussian": Gaussian,
     "student_t": StudentT,
 }
-
-# A column whose spread is below this fraction of its own largest absolute value is
-# numerically constant even though it passed VARData's exactly-constant check. Using
-# its raw standard deviation would inflate the prior towards infinity, so the floor
-# substitutes a scale derived from the column's level instead.
-_EXOG_SD_FLOOR_FRACTION: float = 1e-3
 
 # Name of the Potential that keeps the latent block stationary (ADR-0016).
 _LATENT_STATIONARITY = "latent_stationarity"
@@ -834,7 +829,7 @@ def _exog_prior_sigma(
             "Drop the columns, or reduce `lags` so the rows that do vary enter the estimation sample."
         )
     peak = np.abs(x_exog).max(axis=0)
-    s_eff = np.maximum(s, _EXOG_SD_FLOOR_FRACTION * peak)
+    s_eff = np.maximum(s, C.EXOG_SD_FLOOR_FRACTION * peak)
     return np.outer(equation_sd, 1.0 / s_eff)
 
 

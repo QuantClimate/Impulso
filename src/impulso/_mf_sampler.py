@@ -32,11 +32,9 @@ from impulso._conjugate import (
     split_intercept,
 )
 from impulso._conjugate_sampler import _design, _gamma_shape_scale
+from impulso._constants import Constants as C
 from impulso._simulation_smoother import build_observation_schedule, durbin_koopman_draw
 from impulso.priors import NIWPrior
-
-_MAX_EXPLOSIVE_RETRIES: int = 10
-_TARGET_MH_ACCEPTANCE: float = 0.35
 
 
 def _initial_path_and_scale(
@@ -148,7 +146,7 @@ class _MFBVARSampler:
         self.gamma_shape, self.gamma_scale = (
             _gamma_shape_scale(prior.lambda_mode, prior.lambda_sd) if prior.select else (1.0, 1.0)
         )
-        self.rw_step = 0.25
+        self.rw_step = C.MF_INITIAL_RW_STEP
 
         # Seed (B, Sigma, L) from the NIW posterior on the initial interpolated path.
         y_resp0, x_reg0 = _design(self.y_guess, n_lags)
@@ -159,7 +157,7 @@ class _MFBVARSampler:
 
     def _draw_latent(self) -> np.ndarray:
         """Block 1: draw `Y* | Z_obs, B, Sigma`, retrying if an extreme NIW draw overflows."""
-        for _ in range(_MAX_EXPLOSIVE_RETRIES):
+        for _ in range(C.MAX_EXPLOSIVE_RETRIES):
             intercept_curr, b_lags_curr = split_intercept(self.b_full)
             candidate = durbin_koopman_draw(
                 intercept_curr,
@@ -210,9 +208,13 @@ class _MFBVARSampler:
             self.yd, self.xd = yd_prop, xd_prop
 
         if adapt:
-            gain = min(0.1, 1.0 / (iteration + 1) ** 0.6)
+            gain = min(C.MH_ADAPT_MAX_GAIN, 1.0 / (iteration + 1) ** C.MH_ADAPT_DECAY_EXPONENT)
             self.rw_step = float(
-                np.clip(self.rw_step * np.exp(gain * (float(accepted) - _TARGET_MH_ACCEPTANCE)), 1e-3, 2.0)
+                np.clip(
+                    self.rw_step * np.exp(gain * (float(accepted) - C.MF_TARGET_MH_ACCEPTANCE)),
+                    C.MF_MIN_RW_STEP,
+                    C.MF_MAX_RW_STEP,
+                )
             )
         return accepted
 
