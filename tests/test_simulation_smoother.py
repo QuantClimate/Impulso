@@ -220,6 +220,28 @@ class TestKalmanAndDurbinKoopmanSmoother:
         np.testing.assert_allclose(y_star[1:4, 1].mean(), endog[3, 1], atol=1e-10)
         np.testing.assert_allclose(y_star[4:7, 1].mean(), endog[6, 1], atol=1e-10)
 
+    def test_small_scale_series_are_not_silently_dropped(self):
+        """Series with variance well below 1e-12 still pin exact observations."""
+        scale = 1e-8
+        intercept, B_lags, L_sigma, _, a_init, P_init, endog, _ = _toy_system()
+        endog_tiny = endog * scale
+        weights = (np.array([1.0]), np.array([1 / 3, 1 / 3, 1 / 3]))
+        schedule_tiny = build_observation_schedule(endog_tiny, weights, n_lags=2)
+
+        y_star = durbin_koopman_draw(
+            intercept * scale,
+            B_lags,
+            L_sigma * scale,
+            a_init * scale,
+            P_init * (scale**2),
+            schedule_tiny,
+            np.random.default_rng(11),
+        )
+        obs_v0 = np.isfinite(endog_tiny[:, 0])
+        np.testing.assert_allclose(y_star[obs_v0, 0], endog_tiny[obs_v0, 0], rtol=1e-9, atol=0.0)
+        for t in (2, 5, 8):
+            np.testing.assert_allclose(y_star[t - 2 : t + 1, 1].mean(), endog_tiny[t, 1], rtol=1e-9, atol=0.0)
+
     def test_schedule_rejects_short_sample_and_weight_mismatch(self):
         endog = np.ones((2, 2))
         with pytest.raises(ValueError, match="must exceed n_lags"):

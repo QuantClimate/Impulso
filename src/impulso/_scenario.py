@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from impulso._posterior import (
+    LATENT_ENDOG,
     coefficient_draws,
     exog_coefficient_draws,
     has_exog_block,
@@ -386,7 +387,12 @@ def deterministic_forecast_path(
     if exog_future is not None:
         forcing += np.einsum("cdij,hj->cdhi", exog_coefficient_draws(posterior), exog_future)
     A = lag_matrices(coefficient_draws(posterior), n_lags)
-    return propagate(A, forcing, data.endog[-n_lags:])
+    y_init = (
+        posterior[LATENT_ENDOG].transpose("chain", "draw", "time", "var").values[:, :, -n_lags:, :]
+        if LATENT_ENDOG in posterior
+        else data.endog[-n_lags:]
+    )
+    return propagate(A, forcing, y_init)
 
 
 def resolve_variable_pins(

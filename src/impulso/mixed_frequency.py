@@ -25,32 +25,29 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 from pydantic import Field, field_validator, model_validator
 
-from impulso._arviz_compat import make_idata
+from impulso._arviz_compat import InferenceDataLike, make_idata
 from impulso._base import ImpulsoBaseModel, ImpulsoModel
 from impulso._conjugate import split_intercept
-from impulso._linalg import lag_matrices
 from impulso._mf_sampler import sample_mf_bvar
-from impulso._posterior import COEFFICIENTS, INTERCEPT, coefficient_draws, intercept_draws
+from impulso._posterior import COEFFICIENTS, INTERCEPT, LATENT_ENDOG, posterior_dataset
 from impulso._posterior_validation import validate_posterior_schema
-from impulso._propagate import propagate
 from impulso.data import VARData, _duplicates, _format_names
+from impulso.evidence import ModelEvidence
 from impulso.fitted import FittedVAR
 from impulso.observation import Gaussian
 from impulso.priors import NIWPrior
+from impulso.protocols import ErrorDistribution, VolatilityProcess
 from impulso.volatility import Constant
 
 if TYPE_CHECKING:
-    from impulso.results import ForecastResult, LatentSeriesResult
-
-LATENT_ENDOG = "y_latent"
-"""Posterior variable name holding smoothed base-frequency draws, `(chain, draw, time, var)`."""
+    from impulso.results import LatentSeriesResult
 
 
 class Aggregation(ImpulsoModel):
@@ -293,7 +290,7 @@ class MixedFrequencyData(ImpulsoBaseModel):
             raise ValueError(f"Columns not found in DataFrame: {_format_names(missing_cols)}.")
 
         return cls(
-            endog=df[endog].to_numpy(dtype=np.float64, copy=True),
+            endog=df[endog].to_numpy(dtype=np.float64, copy=True, na_value=np.nan),
             endog_names=list(endog),
             index=df.index,
             aggregations=dict(aggregations) if aggregations is not None else {},
@@ -379,15 +376,100 @@ class FittedMixedFrequencyVAR(FittedVAR):
     * `self.data` holds a validated `VARData` populated with the posterior median
       base-frequency path (for downstream structural consumers such as
       `IdentifiedVAR.historical_decomposition`).
-    * `self.forecast()` overrides `FittedVAR.forecast` so every posterior draw
-      propagates from its *own* terminal latent lags `y_latent[:, :, -p:, :]`,
-      preserving full filtering and ragged-edge uncertainty at short horizons.
+    * `self.forecast()`, `self.conditional_forecast()`, and
+      `IdentifiedVAR.structural_scenario()` propagate each posterior draw from
+      its *own* terminal latent lags `y_latent[:, :, -p:, :]` (via
+      `impulso._scenario.deterministic_forecast_path`), preserving full
+      filtering and ragged-edge uncertainty at short horizons.
 
     Attributes:
         mf_data: Original `MixedFrequencyData` used in estimation.
     """
 
     mf_data: MixedFrequencyData
+
+    @classmethod
+    def from_posterior(
+        cls,
+        idata: InferenceDataLike,
+        data: VARData,
+        n_lags: int,
+        *,
+        volatility: VolatilityProcess | None = None,
+        error_dist: ErrorDistribution | None = None,
+        pymc_model: Any = None,
+        evidence: ModelEvidence | None = None,
+        mf_data: MixedFrequencyData | None = None,
+    ) -> FittedMixedFrequencyVAR:
+        """Wrap a mixed-frequency posterior into a validated `FittedMixedFrequencyVAR`.
+
+        Extends `FittedVAR.from_posterior` by requiring `mf_data` and validating
+        the posterior's `y_latent` variable `(chain, draw, time, var)` against
+        `mf_data.endog.shape`.
+
+        Args:
+            idata: InferenceData-schema container carrying the reduced-form
+                posterior (`B`, `intercept`, `L`) and `y_latent`.
+            data: Complete plug-in `VARData` (e.g. posterior-median latent path)
+                consumed by downstream `IdentifiedVAR` methods.
+            n_lags: Lag order.
+            volatility: Volatility process (defaults to `Constant()`).
+            error_dist: Observation error distribution (defaults to `Gaussian()`).
+            pymc_model: Optional PyMC model (passed through).
+            evidence: Optional `ModelEvidence` (passed through).
+            mf_data: Original `MixedFrequencyData` (required).
+
+        Returns:
+            A validated `FittedMixedFrequencyVAR`.
+
+        Raises:
+            ValueError: If `mf_data` is omitted, its shape/names disagree with
+                `data`, or `y_latent` is missing or mis-shaped.
+        """
+        if mf_data is None:
+            raise ValueError(
+                "FittedMixedFrequencyVAR.from_posterior requires `mf_data` (the original MixedFrequencyData). "
+                "Use `FittedVAR.from_posterior` if you only have balanced VARData."
+            )
+        if mf_data.endog_names != data.endog_names or mf_data.endog.shape != data.endog.shape:
+            raise ValueError(
+                "FittedMixedFrequencyVAR.from_posterior: `mf_data` and `data` must have matching endog_names and shape."
+            )
+
+        resolved_volatility = volatility if volatility is not None else Constant()
+        resolved_error_dist = error_dist if error_dist is not None else Gaussian()
+        posterior = posterior_dataset(idata)
+        validate_posterior_schema(posterior, data, n_lags, resolved_volatility, resolved_error_dist)
+
+        if LATENT_ENDOG not in posterior:
+            raise ValueError(
+                f"FittedMixedFrequencyVAR.from_posterior: posterior is missing required variable {LATENT_ENDOG!r}."
+            )
+        y_da = posterior[LATENT_ENDOG]
+        expected_dims = ("chain", "draw", "time", "var")
+        if set(y_da.dims) != set(expected_dims):
+            raise ValueError(
+                f"FittedMixedFrequencyVAR.from_posterior: {LATENT_ENDOG!r} has dims {y_da.dims}, "
+                f"expected {expected_dims} (any order)."
+            )
+        n_obs, n_vars = mf_data.endog.shape
+        if y_da.sizes["time"] != n_obs or y_da.sizes["var"] != n_vars:
+            raise ValueError(
+                f"FittedMixedFrequencyVAR.from_posterior: {LATENT_ENDOG!r} has (time, var) = "
+                f"({y_da.sizes['time']}, {y_da.sizes['var']}), expected ({n_obs}, {n_vars})."
+            )
+
+        return cls.model_construct(
+            idata=idata,
+            n_lags=n_lags,
+            data=data,
+            var_names=list(data.endog_names),
+            volatility=resolved_volatility,
+            error_dist=resolved_error_dist,
+            pymc_model=pymc_model,
+            evidence=evidence,
+            mf_data=mf_data,
+        )
 
     def _rescaled_observed(self) -> np.ndarray:
         """Observed panel rescaled by `1 / sum(w)` so flows sit on base-frequency units."""
@@ -484,70 +566,6 @@ class FittedMixedFrequencyVAR(FittedVAR):
             )
         variables = [variable] if variable is not None else None
         return self.latent_series(start=start_ts, variables=variables)
-
-    def forecast(
-        self,
-        steps: int,
-        include_shock_uncertainty: bool = True,
-        seed: int | np.random.Generator | None = None,
-        exog_future: np.ndarray | None = None,
-    ) -> ForecastResult:
-        """Produce h-step-ahead forecasts propagating per-draw terminal latent states.
-
-        Unlike `FittedVAR.forecast` — which anchors every draw on the same
-        observed tail `data.endog[-p:]` — each posterior draw here starts from
-        its own smoothed terminal state `y_latent[:, :, -p:, :]`. Short-horizon
-        credible intervals therefore include filtering and ragged-edge
-        nowcasting uncertainty alongside parameter and innovation uncertainty.
-
-        Args:
-            steps: Number of base-frequency forecast steps beyond `index[-1]`.
-            include_shock_uncertainty: If `True` (default), draw Gaussian
-                forecast innovations from `L` (density forecast). If `False`,
-                propagate only the conditional mean from each draw's terminal
-                latent state (mean + filtering uncertainty).
-            seed: Optional RNG seed or Generator for reproducible density
-                forecasts.
-            exog_future: Unsupported (`MixedFrequencyVAR` estimates endogenous
-                dynamics only); passing a non-`None` value raises `ValueError`.
-
-        Returns:
-            `ForecastResult` with posterior forecast draws.
-        """
-        from impulso.results import ForecastResult
-
-        if exog_future is not None:
-            raise ValueError("MixedFrequencyVAR does not support exogenous regressors; exog_future must be None.")
-        if steps < 1:
-            raise ValueError(f"steps must be >= 1, got {steps}.")
-
-        posterior = self._posterior()
-        intercept = intercept_draws(posterior)  # (C, D, n)
-        b_draws = coefficient_draws(posterior)  # (C, D, n, n*p)
-        y_latent = posterior[LATENT_ENDOG].transpose("chain", "draw", "time", "var").values
-        y_init = y_latent[:, :, -self.n_lags :, :]  # (C, D, p, n)
-
-        n_chains, n_draws, n_vars = intercept.shape
-        forcing = np.broadcast_to(intercept[:, :, np.newaxis, :], (n_chains, n_draws, steps, n_vars)).copy()
-        a_mats = lag_matrices(b_draws, self.n_lags)
-        forecasts = propagate(a_mats, forcing, y_init)
-
-        if include_shock_uncertainty:
-            rng = seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
-            l_path = self.volatility.forecast_cholesky_path(posterior, steps=steps, rng=rng)
-            eps = rng.standard_normal((n_chains, n_draws, steps, n_vars))
-            u = np.einsum("cdhij,cdhj->cdhi", l_path, eps)
-            forecasts = forecasts + propagate(a_mats, u, np.zeros((self.n_lags, n_vars)))
-
-        mode = "density" if include_shock_uncertainty else "mean"
-        forecast_da = xr.DataArray(
-            forecasts,
-            dims=["chain", "draw", "step", "variable"],
-            coords={"variable": self.var_names},
-            name="forecast",
-        )
-        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": forecast_da}))
-        return ForecastResult(idata=idata, steps=steps, var_names=self.var_names, mode=mode)
 
 
 class MixedFrequencyVAR(ImpulsoBaseModel):
@@ -670,18 +688,11 @@ class MixedFrequencyVAR(ImpulsoBaseModel):
             index=mf_data.index,
         )
 
-        volatility = Constant()
-        error_dist = Gaussian()
-        validate_posterior_schema(posterior, plug_in_data, self.lags, volatility, error_dist)
-
-        return FittedMixedFrequencyVAR.model_construct(
-            idata=idata,
-            n_lags=self.lags,
-            data=plug_in_data,
-            var_names=list(mf_data.endog_names),
-            volatility=volatility,
-            error_dist=error_dist,
-            pymc_model=None,
-            evidence=None,
+        return FittedMixedFrequencyVAR.from_posterior(
+            idata,
+            plug_in_data,
+            self.lags,
+            volatility=Constant(),
+            error_dist=Gaussian(),
             mf_data=mf_data,
         )

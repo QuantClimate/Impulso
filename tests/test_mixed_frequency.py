@@ -128,6 +128,44 @@ class TestAggregationAndDataValidation:
         with pytest.raises(ValueError, match="Unknown variable"):
             data.ragged_edge_start("nonexistent")
 
+        # Modern pandas nullable dtypes (Float64 / pd.NA) convert cleanly to float64 NaN
+        nullable_df = mf_df.astype("Float64")
+        nullable_data = MixedFrequencyData.from_df(
+            nullable_df,
+            endog=["fast", "slow"],
+            aggregations={"slow": "quarterly_average"},
+        )
+        np.testing.assert_allclose(nullable_data.endog, data.endog, equal_nan=True)
+
+    def test_mixed_frequency_data_shape_index_and_type_guards(self):
+        idx = pd.date_range("2020-01-01", periods=6, freq="MS")
+        vals = np.column_stack([np.arange(6, dtype=float), np.arange(6, dtype=float) * 2.0])
+
+        with pytest.raises(ValueError, match="2-D"):
+            MixedFrequencyData(endog=np.arange(6, dtype=float), endog_names=["a", "b"], index=idx)
+        with pytest.raises(ValueError, match="Minimum 2 endogenous"):
+            MixedFrequencyData(endog=vals[:, :1], endog_names=["a"], index=idx)
+        with pytest.raises(ValueError, match="Minimum 2 time periods"):
+            MixedFrequencyData(endog=vals[:1], endog_names=["a", "b"], index=idx[:1])
+        with pytest.raises(ValueError, match="endog_names length"):
+            MixedFrequencyData(endog=vals, endog_names=["a"], index=idx)
+        with pytest.raises(ValueError, match="index length"):
+            MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=idx[:-1])
+        with pytest.raises(ValueError, match="duplicate dates"):
+            dup_idx = pd.DatetimeIndex([idx[0], idx[0], *idx[2:]])
+            MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=dup_idx)
+        with pytest.raises(ValueError, match="sorted oldest-first"):
+            MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=idx[::-1])
+        with pytest.raises(ValueError, match="must be unique"):
+            MixedFrequencyData(endog=vals, endog_names=["a", "a"], index=idx)
+        with pytest.raises(TypeError, match="must be a mapping"):
+            MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=idx, aggregations=["point"])  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="Aggregation instance or string"):
+            MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=idx, aggregations={"a": 123})  # type: ignore[arg-type]
+        # None aggregations defaults cleanly to all-point
+        none_agg = MixedFrequencyData(endog=vals, endog_names=["a", "b"], index=idx, aggregations=None)  # type: ignore[arg-type]
+        assert none_agg.aggregations == {"a": Aggregation.point(), "b": Aggregation.point()}
+
 
 class TestMixedFrequencyVAREstimation:
     def test_rejects_non_niw_prior_and_exog_var_data(self):
@@ -144,6 +182,10 @@ class TestMixedFrequencyVAREstimation:
         )
         with pytest.raises(ValueError, match="exogenous"):
             MixedFrequencyVAR(lags=1, draws=10, tune=5, seed=0).fit(var_data)
+
+        short_data = MixedFrequencyData.from_df(full_df.iloc[:3], endog=["fast", "slow"])
+        with pytest.raises(ValueError, match="must exceed lags"):
+            MixedFrequencyVAR(lags=3, draws=5, tune=2, seed=0).fit(short_data)
 
     def test_complete_data_matches_conjugate_var(self):
         """On balanced complete data, MixedFrequencyVAR matches ConjugateVAR's posterior."""
@@ -267,10 +309,19 @@ class TestMixedFrequencyVAREstimation:
         w_mean = (fc_mean.hdi().upper - fc_mean.hdi().lower).to_numpy()
         assert np.all(w_density > w_mean)
 
-        with pytest.raises(ValueError, match="steps must be >= 1"):
-            fitted.forecast(steps=0)
-        with pytest.raises(ValueError, match="exogenous"):
+        # Cross-feature identity: conditional_forecast with no conditions reproduces forecast()
+        # draw-by-draw (including per-draw terminal ragged-edge latent uncertainty).
+        cf_uncond = fitted.conditional_forecast(steps=6, conditions=[], seed=0)
+        np.testing.assert_allclose(
+            cf_uncond.idata.posterior_predictive["forecast"].values,
+            fc_density.idata.posterior_predictive["forecast"].values,
+            atol=1e-12,
+        )
+
+        with pytest.raises(ValueError, match="exog_future provided"):
             fitted.forecast(steps=2, exog_future=np.zeros((2, 1)))
+        with pytest.raises(ValueError, match="non-empty"):
+            fitted.latent_series(variables=[])
 
         # Structural identification works straight off FittedMixedFrequencyVAR.
         identified = fitted.set_identification_strategy(Cholesky(ordering=["fast", "slow"]))
@@ -321,6 +372,75 @@ class TestMixedFrequencyVAREstimation:
         for t in range(obs_start, len(full_df), 3):
             implied = sum(weights[ell] * y_draws[:, t - ell, 1] for ell in range(m))
             np.testing.assert_allclose(implied, agg_series[t], atol=1e-10)
+
+    def test_staggered_start_thinning_and_from_posterior_validation(self):
+        """Handles staggered starts, thinning > 1, and validates `from_posterior`."""
+        full_df, _, _ = _simulate_var1_panel(n_obs=40, seed=21)
+        mf_df = full_df.copy()
+        mf_df.iloc[:12, 1] = np.nan  # staggered start on `slow`
+        mf_data = MixedFrequencyData.from_df(mf_df, endog=["fast", "slow"])
+
+        fitted = MixedFrequencyVAR(
+            lags=2,
+            prior=NIWPrior(tightness=0.2, own_lag_mean=0.0),
+            draws=20,
+            tune=10,
+            thin=2,
+            seed=5,
+        ).fit(mf_data)
+        assert fitted.coefficients.shape == (1, 20, 2, 4)
+        assert np.all(np.isfinite(fitted.latent_series().median().to_numpy()))
+
+        # Round-trip through FittedMixedFrequencyVAR.from_posterior
+        rebuilt = FittedMixedFrequencyVAR.from_posterior(
+            fitted.idata,
+            fitted.data,
+            fitted.n_lags,
+            mf_data=mf_data,
+        )
+        assert rebuilt.mf_data is mf_data
+        np.testing.assert_allclose(
+            rebuilt.latent_series().median().to_numpy(), fitted.latent_series().median().to_numpy()
+        )
+
+        # Missing mf_data or mismatched/missing y_latent are rejected loudly
+        with pytest.raises(ValueError, match="requires `mf_data`"):
+            FittedMixedFrequencyVAR.from_posterior(fitted.idata, fitted.data, fitted.n_lags)
+
+        wrong_mf = MixedFrequencyData.from_df(mf_df.iloc[1:], endog=["fast", "slow"])
+        with pytest.raises(ValueError, match="matching endog_names and shape"):
+            FittedMixedFrequencyVAR.from_posterior(fitted.idata, fitted.data, fitted.n_lags, mf_data=wrong_mf)
+
+        from impulso._arviz_compat import get_group_dataset, make_idata
+
+        post_no_latent = get_group_dataset(fitted.idata, "posterior").drop_vars("y_latent")
+        with pytest.raises(ValueError, match="missing required variable 'y_latent'"):
+            FittedMixedFrequencyVAR.from_posterior(
+                make_idata(posterior=post_no_latent),
+                fitted.data,
+                fitted.n_lags,
+                mf_data=mf_data,
+            )
+
+        bad_dims = post_no_latent.assign(y_latent=(("chain", "draw", "var"), np.zeros((1, 20, 2))))
+        with pytest.raises(ValueError, match="has dims"):
+            FittedMixedFrequencyVAR.from_posterior(
+                make_idata(posterior=bad_dims),
+                fitted.data,
+                fitted.n_lags,
+                mf_data=mf_data,
+            )
+
+        bad_shape = post_no_latent.drop_dims("time").assign(
+            y_latent=(("chain", "draw", "time", "var"), np.zeros((1, 20, 5, 2)))
+        )
+        with pytest.raises(ValueError, match="expected"):
+            FittedMixedFrequencyVAR.from_posterior(
+                make_idata(posterior=bad_shape),
+                fitted.data,
+                fitted.n_lags,
+                mf_data=mf_data,
+            )
 
 
 class TestMixedFrequencyPublicAPI:

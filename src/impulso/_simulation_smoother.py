@@ -40,9 +40,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# Scalar innovation variance threshold below which an observation is treated
-# as already deterministically pinned by prior observations.
-_VAR_TOL: float = 1e-12
+from impulso._conjugate import _pd_factor
+
+# Relative innovation-variance tolerance below which an observation is treated
+# as already deterministically pinned by prior observations. Scaled by the
+# active state covariance scale (and ||h||^2) so tiny physical units are never
+# dropped silently.
+_REL_VAR_TOL: float = 1e-12
 
 
 @dataclass(frozen=True)
@@ -252,7 +256,10 @@ def _filter_step(
     step: ObservationStep,
     z_override: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[tuple[np.ndarray, float, float, np.ndarray, int]]]:
-    """Process all scalar observations at one date sequentially (`R = 0`).
+    """Process all scalar observations at one date sequentially (`R = 0`), mutating `a` and `P` in place.
+
+    Callers that need the pre-update `(a, P)` preserved must copy them before
+    calling this helper.
 
     Returns updated `(a, P)` and a list of active scalar-update records
     `(h, v, f, k, unit_col)` needed by the univariate backward smoother.
@@ -262,19 +269,18 @@ def _filter_step(
     if n_obs_step == 0:
         return a, P, []
 
-    a = a.copy()
-    P = P.copy()
     records: list[tuple[np.ndarray, float, float, np.ndarray, int]] = []
     H = step.H
     unit_cols = step.unit_cols
 
     for i in range(n_obs_step):
+        p_scale = float(np.max(np.abs(np.diag(P))))
         ucol = int(unit_cols[i])
         if ucol >= 0:
             v = float(z[i] - a[ucol])
             Ph = P[:, ucol].copy()
             f = float(Ph[ucol])
-            if f <= _VAR_TOL:
+            if f <= _REL_VAR_TOL * p_scale or f <= 0.0:
                 continue
             k = Ph / f
             a += k * v
@@ -289,7 +295,8 @@ def _filter_step(
             v = float(z[i] - h @ a)
             Ph = P @ h
             f = float(h @ Ph)
-            if f <= _VAR_TOL:
+            h_norm2 = float(h @ h)
+            if f <= _REL_VAR_TOL * p_scale * h_norm2 or f <= 0.0:
                 continue
             k = Ph / f
             a += k * v
@@ -360,9 +367,10 @@ def kalman_smoother_mean(
     P_pred = np.empty((n_steps + 1, state_dim, state_dim), dtype=np.float64)
     all_records: list[list[tuple[np.ndarray, float, float, np.ndarray, int]]] = []
 
-    # Step 0: initial state s_{p-1}
-    a_curr = np.asarray(a_init, dtype=np.float64)
-    P_curr = 0.5 * (np.asarray(P_init, dtype=np.float64) + np.asarray(P_init, dtype=np.float64).T)
+    # Step 0: initial state s_{p-1} (copy once so caller's a_init / P_init stay untouched).
+    a_curr = np.array(a_init, dtype=np.float64, copy=True)
+    p_init_arr = np.asarray(P_init, dtype=np.float64)
+    P_curr = 0.5 * (p_init_arr + p_init_arr.T)
     a_pred[0] = a_curr
     P_pred[0] = P_curr
     a_filt, P_filt, recs = _filter_step(a_curr, P_curr, schedule.init_step, z_init_override)
@@ -416,16 +424,6 @@ def unpack_latent_path(s_init: np.ndarray, s_steps: np.ndarray, n_vars: int, n_l
     return y
 
 
-def _chol_or_eigh_factor(P: np.ndarray) -> np.ndarray:
-    """Factor `A` with `A @ A.T = P` for sampling `N(a, P)`."""
-    P = 0.5 * (P + P.T)
-    try:
-        return np.linalg.cholesky(P)
-    except np.linalg.LinAlgError:
-        eigvals, eigvecs = np.linalg.eigh(P)
-        return eigvecs * np.sqrt(np.clip(eigvals, 0.0, None))
-
-
 def durbin_koopman_draw(
     intercept: np.ndarray,
     B_lags: np.ndarray,
@@ -470,7 +468,7 @@ def durbin_koopman_draw(
     Sigma = L_sigma @ L_sigma.T
 
     # 1. Unconditional simulation s+ and synthetic observations z+
-    factor = _chol_or_eigh_factor(P_init) if P_init_factor is None else P_init_factor
+    factor = _pd_factor(P_init) if P_init_factor is None else P_init_factor
     s_init_plus = a_init + factor @ rng.standard_normal(state_dim)
     z_init_tilde = schedule.init_step.z - schedule.init_step.H @ s_init_plus
 

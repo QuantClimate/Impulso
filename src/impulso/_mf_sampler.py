@@ -165,20 +165,19 @@ def sample_mf_bvar(  # noqa: C901
     )
 
     # Prior dummy baseline is fixed to y_guess / sigma so p(B, Sigma | lambda)
-    # never drifts across Gibbs iterations.
+    # never drifts across Gibbs iterations. Carry (yd_curr, xd_curr) across
+    # iterations so they are only rebuilt when a new lambda_ is proposed.
     lam = float(prior.tightness)
+    yd_curr, xd_curr = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam)
     if prior.select:
         gamma_shape, gamma_scale = _gamma_shape_scale(prior.lambda_mode, prior.lambda_sd)
         u_lam = float(np.log(lam))
         rw_step = 0.25
         target_acc = 0.35
-    else:
-        fixed_dummies = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam)
 
     # Seed (B, Sigma, L) from the NIW posterior on the initial interpolated path.
     y_resp0, x_reg0 = _design(y_guess, n_lags)
-    yd0, xd0 = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam) if prior.select else fixed_dummies
-    post = niw_posterior(y_resp0, x_reg0, yd0, xd0)
+    post = niw_posterior(y_resp0, x_reg0, yd_curr, xd_curr)
     drawn = draw_niw(post, 1, rng)
     b_full_curr = drawn["B_full"][0]
     l_curr = drawn["L"][0]
@@ -229,7 +228,6 @@ def sample_mf_bvar(  # noqa: C901
 
         # 2. Optional hyperparameter block: collapsed Metropolis-within-Gibbs for lambda_.
         if prior.select:
-            yd_curr, xd_curr = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam)
             log_curr = (
                 log_marginal_likelihood(y_resp, x_reg, yd_curr, xd_curr)
                 + float(_gamma.logpdf(lam, gamma_shape, scale=gamma_scale))
@@ -261,12 +259,8 @@ def sample_mf_bvar(  # noqa: C901
                 retained_mh_steps += 1
                 retained_mh_accepts += int(accepted)
 
-            yd, xd = yd_curr, xd_curr
-        else:
-            yd, xd = fixed_dummies
-
         # 3. Parameter block: exact conjugate NIW draw (B, Sigma, L) | Y*, lambda_.
-        post = niw_posterior(y_resp, x_reg, yd, xd)
+        post = niw_posterior(y_resp, x_reg, yd_curr, xd_curr)
         drawn = draw_niw(post, 1, rng)
         b_full_curr = drawn["B_full"][0]
         l_curr = drawn["L"][0]
