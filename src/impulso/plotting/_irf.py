@@ -30,7 +30,8 @@ def plot_irf(
     shock_names = result.shock_names
 
     fig, axes = plt.subplots(len(var_names), len(shock_names), figsize=figsize, squeeze=False)
-    fig.suptitle("Impulse Response Functions")
+    title = "Cumulative Impulse Response Functions" if result.cumulative else "Impulse Response Functions"
+    fig.suptitle(title)
 
     horizons = range(result.horizon + 1)
     for i, resp in enumerate(var_names):

@@ -400,12 +400,15 @@ class IRFResult(VARResultBase):
         idata: InferenceData-schema container with IRF draws.
         horizon: Number of IRF horizons.
         var_names: Names of variables.
+        cumulative: Whether the draws are cumulative impulse responses
+            (`sum_{k=0}^h Phi_k @ P`) rather than per-horizon responses.
     """
 
     _PRIMARY_KEY: ClassVar[str] = "irf"
 
     horizon: int
     var_names: list[str]
+    cumulative: bool = False
 
     @property
     def shock_names(self) -> list[str]:

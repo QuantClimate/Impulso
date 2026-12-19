@@ -109,6 +109,11 @@ class TestPlotIRF:
         fig = plot_irf(result)
         assert fig._suptitle.get_text() == "Impulse Response Functions"
 
+    def test_cumulative_title(self):
+        result = _make_irf_result().model_copy(update={"cumulative": True})
+        fig = plot_irf(result)
+        assert fig._suptitle.get_text() == "Cumulative Impulse Response Functions"
+
     def test_variable_subset_keeps_every_shock(self):
         result = _make_irf_result(n_vars=2)
         fig = plot_irf(result, variables=["y1"])
