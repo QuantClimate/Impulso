@@ -101,6 +101,7 @@ tutorials/var-in-numpyro
 
 explanation/minnesota-prior
 explanation/identification
+how-to/coming-from-other-tools
 how-to/data-preparation
 how-to/lag-selection
 how-to/stationarity-testing
