@@ -559,3 +559,92 @@ class TestForecastTailRiskQueries:
             res.prob_below(np.nan)
         with pytest.raises(ValueError, match="finite"):
             res.prob_exceeds({"gdp": np.inf})
+
+
+class TestForecastScoring:
+    def _make_forecast(self, arr: np.ndarray, var_names: list[str]) -> ForecastResult:
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": var_names})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        return ForecastResult(idata=idata, steps=arr.shape[2], var_names=var_names)
+
+    def test_crps_matches_bruteforce_pairwise_formula(self):
+        rng = np.random.default_rng(123)
+        draws = rng.standard_normal((2, 30, 4, 2))
+        actual = rng.standard_normal((4, 2))
+        res = self._make_forecast(draws, ["y1", "y2"])
+
+        score = res.score(actual)
+        flat = draws.reshape(-1, 4, 2)
+        for h in range(4):
+            for j in range(2):
+                x = flat[:, h, j]
+                y = actual[h, j]
+                brute = np.mean(np.abs(x - y)) - 0.5 * np.mean(np.abs(x[:, None] - x[None, :]))
+                np.testing.assert_allclose(score.crps.iloc[h, j], brute, atol=1e-12)
+
+    def test_degenerate_perfect_forecast_scores_zero(self):
+        actual = np.array([[1.0, -2.0], [3.0, 0.5], [-1.5, 4.0]])
+        draws = np.broadcast_to(actual[None, None, :, :], (2, 20, 3, 2)).copy()
+        res = self._make_forecast(draws, ["a", "b"])
+        score = res.score(actual)
+
+        np.testing.assert_allclose(score.crps.values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(score.energy_score.values, 0.0, atol=1e-12)
+        assert score.mean_energy_score == 0.0
+        assert score.covered.all().all()
+        summary = score.summary()
+        np.testing.assert_allclose(summary["rmse"].values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(summary["mae"].values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(summary["coverage"].values, 1.0)
+
+    def test_energy_score_matches_crps_in_1d(self):
+        rng = np.random.default_rng(77)
+        draws = rng.standard_normal((1, 80, 3, 1))
+        actual = rng.standard_normal((3, 1))
+        res = self._make_forecast(draws, ["only"])
+        score = res.score(actual)
+        np.testing.assert_allclose(score.energy_score.values, score.crps["only"].values, atol=1e-12)
+
+    def test_proper_scoring_prefers_unbiased_over_shifted(self):
+        rng = np.random.default_rng(99)
+        actual = np.zeros((6, 2))
+        unbiased = self._make_forecast(rng.standard_normal((2, 200, 6, 2)), ["y1", "y2"])
+        biased = self._make_forecast(rng.standard_normal((2, 200, 6, 2)) + 3.0, ["y1", "y2"])
+
+        s_good = unbiased.score(actual)
+        s_bad = biased.score(actual)
+        assert (s_good.summary()["crps"] < s_bad.summary()["crps"]).all()
+        assert s_good.mean_energy_score < s_bad.mean_energy_score
+        assert (s_good.summary()["coverage"] > s_bad.summary()["coverage"]).all()
+
+    def test_dataframe_column_alignment_and_conditional_forecast_support(self):
+        rng = np.random.default_rng(5)
+        draws = rng.standard_normal((2, 40, 3, 2))
+        actual_arr = rng.standard_normal((3, 2))
+        actual_df = pd.DataFrame({"extra": [9.0, 9.0, 9.0], "y2": actual_arr[:, 1], "y1": actual_arr[:, 0]})
+
+        res = self._make_forecast(draws, ["y1", "y2"])
+        s_arr = res.score(actual_arr)
+        s_df = res.score(actual_df)
+        pd.testing.assert_frame_equal(s_arr.summary(), s_df.summary())
+        pd.testing.assert_frame_equal(s_arr.pit, s_df.pit)
+        assert ((s_df.pit.values >= 0.0) & (s_df.pit.values <= 1.0)).all()
+
+        cond = ConditionalForecastResult(idata=res.idata, steps=3, var_names=["y1", "y2"])
+        pd.testing.assert_frame_equal(cond.score(actual_df).summary(), s_df.summary())
+
+    def test_score_validation_errors(self):
+        rng = np.random.default_rng(6)
+        res = self._make_forecast(rng.standard_normal((2, 10, 3, 2)), ["y1", "y2"])
+        actual = np.zeros((3, 2))
+
+        with pytest.raises(ValueError, match="hdi_prob"):
+            res.score(actual, hdi_prob=1.0)
+        with pytest.raises(ValueError, match="missing variable"):
+            res.score(pd.DataFrame({"y1": [0.0, 0.0, 0.0]}))
+        with pytest.raises(ValueError, match="must have shape"):
+            res.score(np.zeros((4, 2)))
+        bad = actual.copy()
+        bad[0, 0] = np.nan
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            res.score(bad)

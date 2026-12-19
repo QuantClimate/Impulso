@@ -42,11 +42,15 @@ _.structural_scenario
 _.posterior_from_samples
 
 # impulso.results
+crps  # ForecastScoreResult pydantic field
+pit  # ForecastScoreResult pydantic field
 _.difference
 _.expected_shortfall
+_.mean_energy_score
 _.prob_below
 _.prob_exceeds
 _.quantile
+_.score
 _.summary
 null_hypothesis  # StationarityTestResult pydantic field
 _.conclusions
