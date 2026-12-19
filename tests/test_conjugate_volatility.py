@@ -245,3 +245,98 @@ def test_is_time_varying(pandemic):
 def test_satisfies_volatility_process(pandemic):
     assert isinstance(pandemic, VolatilityProcess)
     assert pandemic.name == "pandemic_break"
+
+
+# --- Generalised VolatilityBreak ------------------------------------------------------
+
+
+class TestVolatilityBreak:
+    def test_default_three_period_matches_pandemic_scale_path(self):
+        from impulso.conjugate_volatility import VolatilityBreak
+
+        vb = VolatilityBreak(start=START)
+        pb = PandemicBreak(start=START)
+        assert vb.name == "volatility_break"
+        assert vb.periods == 3
+        assert vb.decay is True
+        assert isinstance(vb, VolatilityProcess)
+        assert set(vb.hyperparameter_priors()) == {"s_0", "s_1", "s_2", "rho"}
+
+        theta_vb = {"s_0": 5.0, "s_1": 3.0, "s_2": 2.0, "rho": 0.8}
+        np.testing.assert_allclose(vb.log_scales(theta_vb, 12), pb.log_scales(THETA, 12))
+
+    def test_single_period_with_decay(self):
+        from impulso.conjugate_volatility import VolatilityBreak
+
+        vb = VolatilityBreak(start=3, periods=1, decay=True)
+        assert set(vb.hyperparameter_priors()) == {"s_0", "rho"}
+        scales = np.exp(vb.log_scales({"s_0": 4.0, "rho": 0.5}, 8))
+        expected = [1.0, 1.0, 1.0, 4.0, 2.5, 1.75, 1.375, 1.1875]
+        np.testing.assert_allclose(scales, expected)
+
+    def test_temporary_spike_without_decay(self):
+        from impulso.conjugate_volatility import VolatilityBreak
+
+        vb = VolatilityBreak(start=2, periods=2, decay=False)
+        assert set(vb.hyperparameter_priors()) == {"s_0", "s_1"}
+        scales = np.exp(vb.log_scales({"s_0": 3.0, "s_1": 2.0}, 7))
+        np.testing.assert_allclose(scales, [1.0, 1.0, 3.0, 2.0, 1.0, 1.0, 1.0])
+
+        rng = np.random.default_rng(1)
+        base = np.broadcast_to(np.eye(2), (1, 4, 2, 2)).copy()
+        post = xr.Dataset(
+            {
+                "L": xr.DataArray(base, dims=["chain", "draw", "var1", "var2"]),
+                "s_0": xr.DataArray(np.full((1, 4), 3.0), dims=["chain", "draw"]),
+                "s_1": xr.DataArray(np.full((1, 4), 2.0), dims=["chain", "draw"]),
+            },
+            attrs={"in_sample_length": 7},
+        )
+        f_path = vb.forecast_cholesky_path(post, steps=3, rng=rng)
+        np.testing.assert_allclose(f_path, np.broadcast_to(np.eye(2), (1, 4, 3, 2, 2)))
+
+    def test_from_date_resolution_and_validation(self, var_data_2v):
+        from impulso.conjugate_volatility import VolatilityBreak
+
+        lags = 2
+        target_date = var_data_2v.index[10]
+        vb = VolatilityBreak.from_date(target_date, var_data_2v, lags=lags, periods=2, decay=False)
+        assert vb.start == 10 - lags
+        assert vb.periods == 2
+        assert vb.decay is False
+
+        pb = PandemicBreak.from_date(str(target_date.date()), var_data_2v, lags=lags)
+        assert pb.start == 10 - lags
+
+        with pytest.raises(ValueError, match="lags must be >= 1"):
+            VolatilityBreak.from_date(target_date, var_data_2v, lags=0)
+
+        with pytest.raises(ValueError, match=r"not found in data\.index"):
+            VolatilityBreak.from_date("1900-01-01", var_data_2v, lags=lags)
+
+        with pytest.raises(ValueError, match="dropped as initial lags"):
+            VolatilityBreak.from_date(var_data_2v.index[0], var_data_2v, lags=lags)
+
+    def test_end_to_end_conjugate_var_fit_and_forecast(self, var_data_2v):
+        from impulso import Cholesky, ConjugateVAR, NIWPrior, VolatilityBreak
+
+        lags = 2
+        break_date = var_data_2v.index[50]
+        vb = VolatilityBreak.from_date(break_date, var_data_2v, lags=lags, periods=2, decay=True)
+        fitted = ConjugateVAR(
+            lags=lags,
+            prior=NIWPrior(select=False),
+            volatility=vb,
+            draws=40,
+            tune=30,
+            seed=0,
+        ).fit(var_data_2v)
+
+        assert fitted.evidence is not None
+        assert fitted.evidence.volatility == "volatility_break"
+        assert {"s_0", "s_1", "rho"} <= set(fitted.idata.posterior.data_vars)
+
+        fc = fitted.forecast(steps=4, seed=1)
+        assert fc.median().shape == (4, 2)
+        irf = fitted.set_identification_strategy(Cholesky(ordering=["y1", "y2"])).impulse_response(horizon=4)
+        assert irf.median().shape == (5, 4)

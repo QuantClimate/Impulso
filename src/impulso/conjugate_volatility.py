@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
+import pandas as pd
 from pydantic import Field
 from scipy import stats
 
@@ -32,6 +33,8 @@ from impulso._constants import Constants as C
 
 if TYPE_CHECKING:
     import xarray as xr
+
+    from impulso.data import VARData
 
 # Hyperparameter names shared by `hyperparameter_priors`, `log_scales`, and the
 # posterior variables the sampler packs. Kept in one place so the three stay in sync.
@@ -193,7 +196,165 @@ class ConjugateVolatility(ImpulsoModel):
         return scale[:, :, :, None, None] * base[:, :, None, :, :]
 
 
-class PandemicBreak(ConjugateVolatility):
+def _resolve_break_start(date: str | pd.Timestamp, data: VARData, lags: int) -> int:
+    """Resolve a calendar break date into its lag-trimmed in-sample index."""
+    if lags < 1:
+        raise ValueError(f"lags must be >= 1, got {lags}.")
+    ts = pd.Timestamp(date)
+    matches = np.flatnonzero(data.index == ts)
+    if matches.size == 0:
+        raise ValueError(
+            f"Break date {ts.isoformat()} not found in data.index "
+            f"(spanning {data.index[0].isoformat()} to {data.index[-1].isoformat()})."
+        )
+    pos = int(matches[0])
+    if pos < lags:
+        raise ValueError(
+            f"Break date {ts.isoformat()} is at row {pos}, which falls inside the first "
+            f"{lags} observation(s) dropped as initial lags; the lag-trimmed estimation "
+            f"sample starts at {data.index[lags].isoformat()}."
+        )
+    return pos - lags
+
+
+class _BaseVolatilityBreak(ConjugateVolatility):
+    """Shared implementation for deterministic multi-period volatility breaks."""
+
+    start: int = Field(ge=0)
+
+    def _scale_keys(self) -> tuple[str, ...]:
+        raise NotImplementedError
+
+    def _has_decay(self) -> bool:
+        return True
+
+    def hyperparameter_priors(self) -> dict[str, Prior1D]:
+        outbreak = Prior1D(stats.pareto(b=1.0, scale=1.0))
+        priors: dict[str, Prior1D] = dict.fromkeys(self._scale_keys(), outbreak)
+        if self._has_decay():
+            priors[_DECAY_KEY] = Prior1D(stats.beta(a=C.PANDEMIC_RHO_BETA_A, b=C.PANDEMIC_RHO_BETA_B))
+        return priors
+
+    def log_scales(self, theta: dict[str, float], T: int) -> np.ndarray:
+        keys = self._scale_keys()
+        n_periods = len(keys)
+        if self.start + n_periods > T:
+            raise ValueError(
+                f"{type(self).__name__}(start={self.start}) does not fit the {T}-observation lag-trimmed sample: "
+                f"its {n_periods} break period(s) need start <= {T - n_periods}. "
+                "Set start to the break's index in the lag-trimmed data, or drop the break."
+            )
+        scale_values = [theta[key] for key in keys]
+        rho = theta[_DECAY_KEY] if self._has_decay() else None
+        return np.log(self._scale_series(scale_values, rho, np.arange(T)))
+
+    def _posterior_scales(self, posterior: xr.Dataset, time_indices: np.ndarray) -> np.ndarray:
+        scale_values = [posterior[key].values for key in self._scale_keys()]
+        rho = posterior[_DECAY_KEY].values if self._has_decay() else None
+        return self._scale_series(scale_values, rho, time_indices)
+
+    def _forecast_indices(self, steps: int) -> np.ndarray:
+        return self.start + len(self._scale_keys()) + np.arange(steps)
+
+    def _scale_series(
+        self,
+        scale_values: list[float | np.ndarray],
+        rho: float | np.ndarray | None,
+        time_indices: np.ndarray,
+    ) -> np.ndarray:
+        """Volatility multiplier `s_t` at `time_indices`, shared by estimation and query paths.
+
+        Accepts scalar hyperparameters (`theta`, giving shape `(M,)`) or
+        `(chains, draws)` posterior-draw arrays (giving `(chains, draws, M)`),
+        where `M = len(time_indices)`.
+        """
+        arrays = [np.asarray(v, dtype=float) for v in scale_values]
+        rho_arr = np.asarray(rho, dtype=float) if rho is not None else None
+        shapes = [arr.shape for arr in arrays]
+        if rho_arr is not None:
+            shapes.append(rho_arr.shape)
+        batch = np.broadcast_shapes(*shapes)
+        offset = np.asarray(time_indices) - self.start  # j = t - t*, shape (M,)
+
+        def col(value: np.ndarray) -> np.ndarray:
+            return np.broadcast_to(value, batch)[..., np.newaxis]  # (*batch, 1)
+
+        scales = np.ones(batch + offset.shape, dtype=float)  # t < t* -> 1
+        for k, arr in enumerate(arrays):
+            scales = np.where(offset == k, col(arr), scales)
+
+        n_periods = len(arrays)
+        if rho_arr is not None:
+            last_scale = col(arrays[-1])
+            decay = 1.0 + (last_scale - 1.0) * col(rho_arr) ** (offset - (n_periods - 1))
+            scales = np.where(offset >= n_periods, decay, scales)
+        return scales
+
+
+class VolatilityBreak(_BaseVolatilityBreak):
+    """Date-flexible deterministic volatility break for `ConjugateVAR`.
+
+    Generalises the Lenza-Primiceri (2020) break to any known-date regime or
+    extreme event (volcanic eruptions, extreme weather/droughts, energy crises,
+    financial crashes) with configurable break duration `periods` and optional
+    geometric decay back toward baseline volatility::
+
+        s_t = 1                                         for t < start
+        s_t = s_0, ..., s_{k-1}                         for t = start .. start + k - 1
+        s_t = 1 + (s_{k-1} - 1) * rho**(j - (k - 1))    for t >= start + k  (if decay=True)
+        s_t = 1                                         for t >= start + k  (if decay=False)
+
+    Each break scale carries a `Pareto(1, 1)` prior (`support >= 1`); when
+    `decay=True`, `rho` carries the Lenza-Primiceri Beta prior (mode 0.8,
+    sd 0.2). Use `VolatilityBreak.from_date` to construct directly from a
+    calendar timestamp rather than computing the lag-trimmed offset by hand.
+
+    Attributes:
+        name: Discriminator key (always `"volatility_break"`).
+        start: Zero-based index of the break onset in the lag-trimmed sample.
+        periods: Number of free break-scale periods (`>= 1`). Default `3`.
+        decay: Whether volatility decays geometrically after the break window
+            (`True`, default) or returns immediately to baseline (`False`).
+    """
+
+    name: Literal["volatility_break"] = "volatility_break"
+    periods: int = Field(default=3, ge=1)
+    decay: bool = True
+
+    def _scale_keys(self) -> tuple[str, ...]:
+        return tuple(f"s_{i}" for i in range(self.periods))
+
+    def _has_decay(self) -> bool:
+        return self.decay
+
+    @classmethod
+    def from_date(
+        cls,
+        date: str | pd.Timestamp,
+        data: VARData,
+        lags: int,
+        *,
+        periods: int = 3,
+        decay: bool = True,
+    ) -> VolatilityBreak:
+        """Construct a `VolatilityBreak` from a calendar date in `data.index`.
+
+        Args:
+            date: Timestamp (or ISO date string) of the break onset; must match
+                an entry in `data.index[lags:]`.
+            data: The `VARData` to be fitted.
+            lags: VAR lag order `p` (determines the initial lag-trim offset).
+            periods: Number of free break-scale periods (`>= 1`). Default `3`.
+            decay: Whether post-break volatility decays geometrically. Default `True`.
+
+        Returns:
+            A `VolatilityBreak` anchored at the corresponding lag-trimmed index.
+        """
+        start = _resolve_break_start(date, data, lags)
+        return cls(start=start, periods=periods, decay=decay)
+
+
+class PandemicBreak(_BaseVolatilityBreak):
     """Lenza-Primiceri (2020) deterministic COVID-19 volatility break.
 
     Three free outbreak scales at `t*`, `t*+1`, `t*+2` (March-May 2020) inflate
@@ -215,61 +376,16 @@ class PandemicBreak(ConjugateVolatility):
     """
 
     name: Literal["pandemic_break"] = "pandemic_break"
-    start: int = Field(ge=0)
 
-    def hyperparameter_priors(self) -> dict[str, Prior1D]:
-        outbreak = Prior1D(stats.pareto(b=1.0, scale=1.0))
-        priors: dict[str, Prior1D] = dict.fromkeys(_SCALE_KEYS, outbreak)
-        priors[_DECAY_KEY] = Prior1D(stats.beta(a=C.PANDEMIC_RHO_BETA_A, b=C.PANDEMIC_RHO_BETA_B))
-        return priors
+    def _scale_keys(self) -> tuple[str, ...]:
+        return _SCALE_KEYS
 
-    def log_scales(self, theta: dict[str, float], T: int) -> np.ndarray:
-        # An outbreak scale outside the sample is its Pareto(1, 1) prior: infinite mean.
-        if self.start + len(_SCALE_KEYS) > T:
-            raise ValueError(
-                f"PandemicBreak(start={self.start}) does not fit the {T}-observation lag-trimmed sample: "
-                f"its {len(_SCALE_KEYS)} outbreak periods need start <= {T - len(_SCALE_KEYS)}. "
-                "Set start to the break's index in the lag-trimmed data, or drop the break."
-            )
-        s_march, s_april, s_may = (theta[key] for key in _SCALE_KEYS)
-        rho = theta[_DECAY_KEY]
-        return np.log(self._scale_series(s_march, s_april, s_may, rho, np.arange(T)))
-
-    def _posterior_scales(self, posterior: xr.Dataset, time_indices: np.ndarray) -> np.ndarray:
-        s_march, s_april, s_may = (posterior[key].values for key in _SCALE_KEYS)
-        rho = posterior[_DECAY_KEY].values
-        return self._scale_series(s_march, s_april, s_may, rho, time_indices)
-
-    def _forecast_indices(self, steps: int) -> np.ndarray:
-        # In-sample ends at t*+2 (May 2020); forecast step k continues the decay
-        # at absolute index t*+3+k, so step 0 (June 2020) uses rho**1.
-        return self.start + 3 + np.arange(steps)
-
-    def _scale_series(
-        self,
-        s_march: float | np.ndarray,
-        s_april: float | np.ndarray,
-        s_may: float | np.ndarray,
-        rho: float | np.ndarray,
-        time_indices: np.ndarray,
-    ) -> np.ndarray:
-        """Volatility multiplier `s_t` at `time_indices`, shared by estimation and query paths.
-
-        Accepts scalar hyperparameters (theta, giving shape `(M,)`) or
-        `(chains, draws)` posterior-draw arrays (giving `(chains, draws, M)`),
-        where `M = len(time_indices)`.
-        """
-        s_march, s_april, s_may, rho = (np.asarray(v, dtype=float) for v in (s_march, s_april, s_may, rho))
-        batch = np.broadcast_shapes(s_march.shape, s_april.shape, s_may.shape, rho.shape)
-        offset = np.asarray(time_indices) - self.start  # j = t - t*, shape (M,)
-
-        def col(value: np.ndarray) -> np.ndarray:
-            return np.broadcast_to(value, batch)[..., np.newaxis]  # (*batch, 1)
-
-        s_may_c, rho_c = col(s_may), col(rho)
-        scales = np.ones(batch + offset.shape)  # t < t*  ->  1
-        scales = np.where(offset == 0, col(s_march), scales)
-        scales = np.where(offset == 1, col(s_april), scales)
-        scales = np.where(offset == 2, s_may_c, scales)
-        decay = 1.0 + (s_may_c - 1.0) * rho_c ** (offset - 2)
-        return np.where(offset >= 3, decay, scales)
+    @classmethod
+    def from_date(
+        cls,
+        date: str | pd.Timestamp,
+        data: VARData,
+        lags: int,
+    ) -> PandemicBreak:
+        """Construct a `PandemicBreak` from a calendar date in `data.index`."""
+        return cls(start=_resolve_break_start(date, data, lags))
