@@ -79,11 +79,12 @@ def _initial_path_and_scale(
 
         var_j = float(np.var(scaled, ddof=1)) if scaled.size > 1 else float(np.var(scaled))
         sd_j = float(ar1_residual_sd(scaled[:, None])[0]) if scaled.size >= 4 else float(np.sqrt(max(var_j, 0.0)))
-        if not np.isfinite(sd_j) or sd_j <= 1e-12:
-            sd_j = float(np.sqrt(max(var_j, 1e-6)))
+        tiny = float(np.finfo(np.float64).tiny)
+        if not np.isfinite(sd_j) or sd_j <= 0.0:
+            sd_j = float(np.sqrt(max(var_j, tiny)))
 
         sigma[j] = sd_j
-        emp_var[j] = max(var_j, sd_j * sd_j, 1e-6)
+        emp_var[j] = max(var_j, sd_j * sd_j, tiny)
 
     return y_guess, sigma, emp_var
 

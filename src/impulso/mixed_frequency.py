@@ -431,9 +431,14 @@ class FittedMixedFrequencyVAR(FittedVAR):
                 "FittedMixedFrequencyVAR.from_posterior requires `mf_data` (the original MixedFrequencyData). "
                 "Use `FittedVAR.from_posterior` if you only have balanced VARData."
             )
-        if mf_data.endog_names != data.endog_names or mf_data.endog.shape != data.endog.shape:
+        if (
+            mf_data.endog_names != data.endog_names
+            or mf_data.endog.shape != data.endog.shape
+            or not mf_data.index.equals(data.index)
+        ):
             raise ValueError(
-                "FittedMixedFrequencyVAR.from_posterior: `mf_data` and `data` must have matching endog_names and shape."
+                "FittedMixedFrequencyVAR.from_posterior: `mf_data` and `data` must have matching "
+                "endog_names, shape, and index."
             )
 
         resolved_volatility = volatility if volatility is not None else Constant()
@@ -457,6 +462,10 @@ class FittedMixedFrequencyVAR(FittedVAR):
             raise ValueError(
                 f"FittedMixedFrequencyVAR.from_posterior: {LATENT_ENDOG!r} has (time, var) = "
                 f"({y_da.sizes['time']}, {y_da.sizes['var']}), expected ({n_obs}, {n_vars})."
+            )
+        if not np.all(np.isfinite(y_da.values)):
+            raise ValueError(
+                f"FittedMixedFrequencyVAR.from_posterior: {LATENT_ENDOG!r} contains non-finite values (NaN or Inf)."
             )
 
         return cls.model_construct(
@@ -523,7 +532,7 @@ class FittedMixedFrequencyVAR(FittedVAR):
             col_idx = [self.var_names.index(v) for v in selected_vars]
 
         posterior = self._posterior()
-        y_da = posterior[LATENT_ENDOG].isel(time=slice(t0, t1), var=col_idx)
+        y_da = posterior[LATENT_ENDOG].transpose("chain", "draw", "time", "var").isel(time=slice(t0, t1), var=col_idx)
         index_slice = self.mf_data.index[t0:t1]
         latent_da = xr.DataArray(
             y_da.values,

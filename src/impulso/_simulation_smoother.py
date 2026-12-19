@@ -272,15 +272,18 @@ def _filter_step(
     records: list[tuple[np.ndarray, float, float, np.ndarray, int]] = []
     H = step.H
     unit_cols = step.unit_cols
+    # Snapshot per-coordinate prior variance scale once per step so the
+    # relative threshold is row-local and invariant to other variables' units.
+    diag_before = np.abs(np.diag(P))
 
     for i in range(n_obs_step):
-        p_scale = float(np.max(np.abs(np.diag(P))))
         ucol = int(unit_cols[i])
         if ucol >= 0:
             v = float(z[i] - a[ucol])
             Ph = P[:, ucol].copy()
             f = float(Ph[ucol])
-            if f <= _REL_VAR_TOL * p_scale or f <= 0.0:
+            ref = float(diag_before[ucol])
+            if f <= 0.0 or f <= _REL_VAR_TOL * ref:
                 continue
             k = Ph / f
             a += k * v
@@ -295,8 +298,8 @@ def _filter_step(
             v = float(z[i] - h @ a)
             Ph = P @ h
             f = float(h @ Ph)
-            h_norm2 = float(h @ h)
-            if f <= _REL_VAR_TOL * p_scale * h_norm2 or f <= 0.0:
+            ref = float((h * h) @ diag_before)
+            if f <= 0.0 or f <= _REL_VAR_TOL * ref:
                 continue
             k = Ph / f
             a += k * v

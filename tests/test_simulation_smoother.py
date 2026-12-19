@@ -242,6 +242,37 @@ class TestKalmanAndDurbinKoopmanSmoother:
         for t in (2, 5, 8):
             np.testing.assert_allclose(y_star[t - 2 : t + 1, 1].mean(), endog_tiny[t, 1], rtol=1e-9, atol=0.0)
 
+    def test_mixed_unit_panel_preserves_small_scale_variable(self):
+        """A huge-unit variable (1e8) alongside a tiny-unit variable (1e-6) pins both."""
+        intercept, B_lags, L_sigma, _, a_init, P_init, endog, _ = _toy_system()
+        scales = np.array([1e8, 1e-6])
+        D = np.diag(scales)
+        D_inv = np.diag(1.0 / scales)
+        A1_s = D @ B_lags[:, :2] @ D_inv
+        A2_s = D @ B_lags[:, 2:] @ D_inv
+        B_scaled = np.hstack([A1_s, A2_s])
+        L_scaled = D @ L_sigma
+        endog_scaled = endog * scales[None, :]
+        weights = (np.array([1.0]), np.array([1 / 3, 1 / 3, 1 / 3]))
+        schedule_s = build_observation_schedule(endog_scaled, weights, n_lags=2)
+        state_scales = np.tile(scales, schedule_s.state_horizon)
+        a_scaled = a_init * state_scales
+        P_scaled = (P_init * state_scales[:, None]) * state_scales[None, :]
+
+        y_star = durbin_koopman_draw(
+            intercept * scales,
+            B_scaled,
+            L_scaled,
+            a_scaled,
+            P_scaled,
+            schedule_s,
+            np.random.default_rng(17),
+        )
+        obs_v0 = np.isfinite(endog_scaled[:, 0])
+        np.testing.assert_allclose(y_star[obs_v0, 0], endog_scaled[obs_v0, 0], rtol=1e-9, atol=0.0)
+        for t in (2, 5, 8):
+            np.testing.assert_allclose(y_star[t - 2 : t + 1, 1].mean(), endog_scaled[t, 1], rtol=1e-9, atol=0.0)
+
     def test_schedule_rejects_short_sample_and_weight_mismatch(self):
         endog = np.ones((2, 2))
         with pytest.raises(ValueError, match="must exceed n_lags"):

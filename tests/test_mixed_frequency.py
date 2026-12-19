@@ -408,12 +408,45 @@ class TestMixedFrequencyVAREstimation:
             FittedMixedFrequencyVAR.from_posterior(fitted.idata, fitted.data, fitted.n_lags)
 
         wrong_mf = MixedFrequencyData.from_df(mf_df.iloc[1:], endog=["fast", "slow"])
-        with pytest.raises(ValueError, match="matching endog_names and shape"):
+        with pytest.raises(ValueError, match="matching endog_names, shape, and index"):
             FittedMixedFrequencyVAR.from_posterior(fitted.idata, fitted.data, fitted.n_lags, mf_data=wrong_mf)
+
+        shifted_mf = MixedFrequencyData(
+            endog=mf_data.endog,
+            endog_names=list(mf_data.endog_names),
+            index=mf_data.index + pd.DateOffset(months=1),
+        )
+        with pytest.raises(ValueError, match="matching endog_names, shape, and index"):
+            FittedMixedFrequencyVAR.from_posterior(fitted.idata, fitted.data, fitted.n_lags, mf_data=shifted_mf)
 
         from impulso._arviz_compat import get_group_dataset, make_idata
 
-        post_no_latent = get_group_dataset(fitted.idata, "posterior").drop_vars("y_latent")
+        post = get_group_dataset(fitted.idata, "posterior")
+        # Transposed y_latent dims are accepted and transparently re-aligned by latent_series()
+        transposed_post = post.assign(y_latent=post["y_latent"].transpose("time", "var", "draw", "chain"))
+        rebuilt_t = FittedMixedFrequencyVAR.from_posterior(
+            make_idata(posterior=transposed_post),
+            fitted.data,
+            fitted.n_lags,
+            mf_data=mf_data,
+        )
+        np.testing.assert_allclose(
+            rebuilt_t.latent_series().median().to_numpy(),
+            fitted.latent_series().median().to_numpy(),
+        )
+
+        nan_y = post["y_latent"].values.copy()
+        nan_y[0, 0, -1, 0] = np.nan
+        nan_post = post.assign(y_latent=(post["y_latent"].dims, nan_y))
+        with pytest.raises(ValueError, match="non-finite"):
+            FittedMixedFrequencyVAR.from_posterior(
+                make_idata(posterior=nan_post),
+                fitted.data,
+                fitted.n_lags,
+                mf_data=mf_data,
+            )
+
+        post_no_latent = post.drop_vars("y_latent")
         with pytest.raises(ValueError, match="missing required variable 'y_latent'"):
             FittedMixedFrequencyVAR.from_posterior(
                 make_idata(posterior=post_no_latent),
