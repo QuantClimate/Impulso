@@ -36,6 +36,7 @@ from impulso._simulation_smoother import build_observation_schedule, durbin_koop
 from impulso.priors import NIWPrior
 
 _MAX_EXPLOSIVE_RETRIES: int = 10
+_TARGET_MH_ACCEPTANCE: float = 0.35
 
 
 def _initial_path_and_scale(
@@ -114,85 +115,154 @@ def _initial_state_prior(
     return a_init, p_init, p_init_factor
 
 
-def _draw_latent_state(
-    b_full_curr: np.ndarray,
-    l_curr: np.ndarray,
-    post,
-    a_init: np.ndarray,
-    p_init: np.ndarray,
-    p_init_factor: np.ndarray,
-    schedule,
-    rng: np.random.Generator,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Block 1: draw `Y* | Z_obs, B, Sigma`, retrying if an extreme NIW draw overflows."""
-    for _ in range(_MAX_EXPLOSIVE_RETRIES):
-        intercept_curr, b_lags_curr = split_intercept(b_full_curr)
-        candidate = durbin_koopman_draw(
-            intercept_curr,
-            b_lags_curr,
-            l_curr,
-            a_init,
-            p_init,
-            schedule,
-            rng,
-            P_init_factor=p_init_factor,
+class _MFBVARSampler:
+    """Stateful runner for the three-block mixed-frequency Gibbs sampler."""
+
+    def __init__(
+        self,
+        endog: np.ndarray,
+        weights_per_var: tuple[np.ndarray, ...],
+        n_lags: int,
+        prior: NIWPrior,
+        *,
+        initial_state_scale: float,
+        seed: int | None,
+    ) -> None:
+        self.rng = np.random.default_rng(seed)
+        endog = np.asarray(endog, dtype=np.float64)
+        self.n_obs_total, self.n_vars = endog.shape
+        self.n_lags = n_lags
+        self.n_coeff = 1 + self.n_vars * n_lags
+        self.prior = prior
+
+        self.schedule = build_observation_schedule(endog, weights_per_var, n_lags)
+        self.y_guess, self.sigma, emp_var = _initial_path_and_scale(endog, weights_per_var)
+        self.a_init, self.p_init, self.p_init_factor = _initial_state_prior(
+            self.y_guess, emp_var, n_lags, self.schedule.state_horizon, initial_state_scale
         )
-        if np.all(np.isfinite(candidate)):
-            return candidate, b_full_curr, l_curr
-        # Rare fallback: an extreme NIW draw produced an overflowing companion
-        # transition; resample (B, Sigma, L) from the previous NIW posterior.
-        retry = draw_niw(post, 1, rng)
-        b_full_curr = retry["B_full"][0]
-        l_curr = retry["L"][0]
 
-    raise RuntimeError(
-        "Simulation smoother produced non-finite states after repeated NIW parameter "
-        "draws. Tighten NIWPrior.tightness (or set own_lag_mean=0.0 for stationary "
-        "series) to prevent explosive companion dynamics."
-    )
-
-
-def _mh_update_tightness(
-    u_lam: float,
-    lam: float,
-    yd_curr: np.ndarray,
-    xd_curr: np.ndarray,
-    *,
-    y_resp: np.ndarray,
-    x_reg: np.ndarray,
-    y_guess: np.ndarray,
-    sigma: np.ndarray,
-    n_lags: int,
-    prior: NIWPrior,
-    gamma_shape: float,
-    gamma_scale: float,
-    rw_step: float,
-    rng: np.random.Generator,
-) -> tuple[float, float, np.ndarray, np.ndarray, bool]:
-    """Block 2: collapsed Metropolis-within-Gibbs step for Minnesota tightness `lambda_`."""
-    log_curr = (
-        log_marginal_likelihood(y_resp, x_reg, yd_curr, xd_curr)
-        + float(_gamma.logpdf(lam, gamma_shape, scale=gamma_scale))
-        + u_lam
-    )
-
-    u_prop = u_lam + rw_step * float(rng.standard_normal())
-    lam_prop = float(np.exp(u_prop))
-    if np.isfinite(lam_prop) and lam_prop > 0.0:
-        yd_prop, xd_prop = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam_prop)
-        log_prop = (
-            log_marginal_likelihood(y_resp, x_reg, yd_prop, xd_prop)
-            + float(_gamma.logpdf(lam_prop, gamma_shape, scale=gamma_scale))
-            + u_prop
+        # Fixed prior baseline so p(B, Sigma | lambda) never drifts across iterations.
+        self.lam = float(prior.tightness)
+        self.u_lam = float(np.log(self.lam))
+        self.yd, self.xd = prior.build_dummies(self.y_guess, n_lags, self.sigma, tightness=self.lam)
+        self.gamma_shape, self.gamma_scale = (
+            _gamma_shape_scale(prior.lambda_mode, prior.lambda_sd) if prior.select else (1.0, 1.0)
         )
-    else:
-        yd_prop, xd_prop = yd_curr, xd_curr
-        log_prop = -np.inf
+        self.rw_step = 0.25
 
-    accepted = bool(np.isfinite(log_prop) and (np.log(rng.random()) < log_prop - log_curr))
-    if accepted:
-        return u_prop, lam_prop, yd_prop, xd_prop, True
-    return u_lam, lam, yd_curr, xd_curr, False
+        # Seed (B, Sigma, L) from the NIW posterior on the initial interpolated path.
+        y_resp0, x_reg0 = _design(self.y_guess, n_lags)
+        self.post = niw_posterior(y_resp0, x_reg0, self.yd, self.xd)
+        drawn = draw_niw(self.post, 1, self.rng)
+        self.b_full = drawn["B_full"][0]
+        self.l_chol = drawn["L"][0]
+
+    def _draw_latent(self) -> np.ndarray:
+        """Block 1: draw `Y* | Z_obs, B, Sigma`, retrying if an extreme NIW draw overflows."""
+        for _ in range(_MAX_EXPLOSIVE_RETRIES):
+            intercept_curr, b_lags_curr = split_intercept(self.b_full)
+            candidate = durbin_koopman_draw(
+                intercept_curr,
+                b_lags_curr,
+                self.l_chol,
+                self.a_init,
+                self.p_init,
+                self.schedule,
+                self.rng,
+                P_init_factor=self.p_init_factor,
+            )
+            if np.all(np.isfinite(candidate)):
+                return candidate
+            retry = draw_niw(self.post, 1, self.rng)
+            self.b_full = retry["B_full"][0]
+            self.l_chol = retry["L"][0]
+
+        raise RuntimeError(
+            "Simulation smoother produced non-finite states after repeated NIW parameter "
+            "draws. Tighten NIWPrior.tightness (or set own_lag_mean=0.0 for stationary "
+            "series) to prevent explosive companion dynamics."
+        )
+
+    def _update_tightness(self, y_resp: np.ndarray, x_reg: np.ndarray, *, adapt: bool, iteration: int) -> bool:
+        """Block 2: collapsed Metropolis-within-Gibbs step for Minnesota tightness `lambda_`."""
+        log_curr = (
+            log_marginal_likelihood(y_resp, x_reg, self.yd, self.xd)
+            + float(_gamma.logpdf(self.lam, self.gamma_shape, scale=self.gamma_scale))
+            + self.u_lam
+        )
+
+        u_prop = self.u_lam + self.rw_step * float(self.rng.standard_normal())
+        lam_prop = float(np.exp(u_prop))
+        if np.isfinite(lam_prop) and lam_prop > 0.0:
+            yd_prop, xd_prop = self.prior.build_dummies(self.y_guess, self.n_lags, self.sigma, tightness=lam_prop)
+            log_prop = (
+                log_marginal_likelihood(y_resp, x_reg, yd_prop, xd_prop)
+                + float(_gamma.logpdf(lam_prop, self.gamma_shape, scale=self.gamma_scale))
+                + u_prop
+            )
+        else:
+            yd_prop, xd_prop = self.yd, self.xd
+            log_prop = -np.inf
+
+        accepted = bool(np.isfinite(log_prop) and (np.log(self.rng.random()) < log_prop - log_curr))
+        if accepted:
+            self.u_lam, self.lam = u_prop, lam_prop
+            self.yd, self.xd = yd_prop, xd_prop
+
+        if adapt:
+            gain = min(0.1, 1.0 / (iteration + 1) ** 0.6)
+            self.rw_step = float(
+                np.clip(self.rw_step * np.exp(gain * (float(accepted) - _TARGET_MH_ACCEPTANCE)), 1e-3, 2.0)
+            )
+        return accepted
+
+    def _draw_parameters(self, y_resp: np.ndarray, x_reg: np.ndarray) -> None:
+        """Block 3: exact conjugate NIW draw `(B, Sigma, L) | Y*, lambda_`."""
+        self.post = niw_posterior(y_resp, x_reg, self.yd, self.xd)
+        drawn = draw_niw(self.post, 1, self.rng)
+        self.b_full = drawn["B_full"][0]
+        self.l_chol = drawn["L"][0]
+
+    def run(self, *, draws: int, tune: int, thin: int) -> dict:
+        """Execute `tune + draws * thin` Gibbs iterations and return retained draws."""
+        b_full_out = np.empty((draws, self.n_vars, self.n_coeff), dtype=np.float64)
+        l_out = np.empty((draws, self.n_vars, self.n_vars), dtype=np.float64)
+        y_latent_out = np.empty((draws, self.n_obs_total, self.n_vars), dtype=np.float64)
+        lam_out = np.empty(draws, dtype=np.float64) if self.prior.select else None
+
+        retained_mh_accepts = 0
+        retained_mh_steps = 0
+        saved = 0
+
+        for it in range(tune + draws * thin):
+            y_star = self._draw_latent()
+            y_resp, x_reg = _design(y_star, self.n_lags)
+
+            if self.prior.select:
+                accepted = self._update_tightness(y_resp, x_reg, adapt=it < tune, iteration=it)
+                if it >= tune:
+                    retained_mh_steps += 1
+                    retained_mh_accepts += int(accepted)
+
+            self._draw_parameters(y_resp, x_reg)
+
+            if it >= tune and (it - tune) % thin == 0:
+                b_full_out[saved] = self.b_full
+                l_out[saved] = self.l_chol
+                y_latent_out[saved] = y_star
+                if lam_out is not None:
+                    lam_out[saved] = self.lam
+                saved += 1
+
+        hyper = {"lambda_": lam_out} if lam_out is not None else {}
+        acc_rate = retained_mh_accepts / retained_mh_steps if retained_mh_steps > 0 else 1.0
+        return {
+            "B_full": b_full_out,
+            "L": l_out,
+            "Y_latent": y_latent_out,
+            "hyperparameters": hyper,
+            "acceptance_rate": float(acc_rate),
+        }
 
 
 def sample_mf_bvar(
@@ -235,93 +305,12 @@ def sample_mf_bvar(
         RuntimeError: If repeated NIW draws produce numerically explosive state
             transitions that overflow the simulation smoother.
     """
-    rng = np.random.default_rng(seed)
-    endog = np.asarray(endog, dtype=np.float64)
-    n_obs_total, n_vars = endog.shape
-    n_coeff = 1 + n_vars * n_lags
-
-    schedule = build_observation_schedule(endog, weights_per_var, n_lags)
-    y_guess, sigma, emp_var = _initial_path_and_scale(endog, weights_per_var)
-    a_init, p_init, p_init_factor = _initial_state_prior(
-        y_guess, emp_var, n_lags, schedule.state_horizon, initial_state_scale
+    sampler = _MFBVARSampler(
+        endog,
+        weights_per_var,
+        n_lags,
+        prior,
+        initial_state_scale=initial_state_scale,
+        seed=seed,
     )
-
-    # Prior dummy baseline is fixed to y_guess / sigma so p(B, Sigma | lambda)
-    # never drifts across Gibbs iterations. Carry (yd_curr, xd_curr) across
-    # iterations so they are only rebuilt when a new lambda_ is proposed.
-    lam = float(prior.tightness)
-    yd_curr, xd_curr = prior.build_dummies(y_guess, n_lags, sigma, tightness=lam)
-    gamma_shape, gamma_scale = _gamma_shape_scale(prior.lambda_mode, prior.lambda_sd) if prior.select else (1.0, 1.0)
-    u_lam = float(np.log(lam))
-    rw_step = 0.25
-
-    # Seed (B, Sigma, L) from the NIW posterior on the initial interpolated path.
-    y_resp0, x_reg0 = _design(y_guess, n_lags)
-    post = niw_posterior(y_resp0, x_reg0, yd_curr, xd_curr)
-    drawn = draw_niw(post, 1, rng)
-    b_full_curr = drawn["B_full"][0]
-    l_curr = drawn["L"][0]
-
-    b_full_out = np.empty((draws, n_vars, n_coeff), dtype=np.float64)
-    l_out = np.empty((draws, n_vars, n_vars), dtype=np.float64)
-    y_latent_out = np.empty((draws, n_obs_total, n_vars), dtype=np.float64)
-    lam_out = np.empty(draws, dtype=np.float64) if prior.select else None
-
-    retained_mh_accepts = 0
-    retained_mh_steps = 0
-    saved = 0
-
-    for it in range(tune + draws * thin):
-        y_star, b_full_curr, l_curr = _draw_latent_state(
-            b_full_curr, l_curr, post, a_init, p_init, p_init_factor, schedule, rng
-        )
-        y_resp, x_reg = _design(y_star, n_lags)
-
-        if prior.select:
-            u_lam, lam, yd_curr, xd_curr, accepted = _mh_update_tightness(
-                u_lam,
-                lam,
-                yd_curr,
-                xd_curr,
-                y_resp=y_resp,
-                x_reg=x_reg,
-                y_guess=y_guess,
-                sigma=sigma,
-                n_lags=n_lags,
-                prior=prior,
-                gamma_shape=gamma_shape,
-                gamma_scale=gamma_scale,
-                rw_step=rw_step,
-                rng=rng,
-            )
-            if it < tune:
-                gain = min(0.1, 1.0 / (it + 1) ** 0.6)
-                rw_step = float(np.clip(rw_step * np.exp(gain * (float(accepted) - 0.35)), 1e-3, 2.0))
-            else:
-                retained_mh_steps += 1
-                retained_mh_accepts += int(accepted)
-
-        # Block 3: exact conjugate NIW draw (B, Sigma, L) | Y*, lambda_.
-        post = niw_posterior(y_resp, x_reg, yd_curr, xd_curr)
-        drawn = draw_niw(post, 1, rng)
-        b_full_curr = drawn["B_full"][0]
-        l_curr = drawn["L"][0]
-
-        if it >= tune and (it - tune) % thin == 0:
-            b_full_out[saved] = b_full_curr
-            l_out[saved] = l_curr
-            y_latent_out[saved] = y_star
-            if lam_out is not None:
-                lam_out[saved] = lam
-            saved += 1
-
-    hyper = {"lambda_": lam_out} if lam_out is not None else {}
-    acc_rate = retained_mh_accepts / retained_mh_steps if retained_mh_steps > 0 else 1.0
-
-    return {
-        "B_full": b_full_out,
-        "L": l_out,
-        "Y_latent": y_latent_out,
-        "hyperparameters": hyper,
-        "acceptance_rate": float(acc_rate),
-    }
+    return sampler.run(draws=draws, tune=tune, thin=thin)
