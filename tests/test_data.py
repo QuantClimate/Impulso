@@ -466,6 +466,21 @@ class TestVARDataFromXarray:
         with pytest.raises(ValueError, match="convert_calendar"):
             coerce_datetime_index(bad)
 
+    def test_coerce_datetime_index_datetime64_array_and_invalid_inputs(self):
+        from impulso._time import coerce_datetime_index
+
+        dt64 = np.array(["2000-01-01", "2000-02-01", "2000-03-01"], dtype="datetime64[ns]")
+        idx = coerce_datetime_index(dt64)
+        assert isinstance(idx, pd.DatetimeIndex)
+        assert list(idx) == list(pd.date_range("2000-01-01", periods=3, freq="MS"))
+
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(["2000-01-01", "2000-02-01"])
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(dt64.reshape(1, 3))
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(np.array([], dtype=object))
+
     def test_from_xarray_rejects_non_dataset(self):
         import xarray as xr
 
