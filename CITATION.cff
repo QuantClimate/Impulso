@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+title: "impulso: Bayesian Vector Autoregression in Python"
+message: "If you use Impulso in your research, please cite it using the metadata from this file."
+type: software
+authors:
+  - family-names: Pinder
+    given-names: Thomas
+    email: tompinder@live.co.uk
+repository-code: "https://github.com/QuantClimate/Impulso"
+url: "https://impulso.quantclimate.com/"
+license: MIT
+version: "0.3.0"
+keywords:
+  - bayesian
+  - vector-autoregression
+  - bvar
+  - svar
+  - econometrics
+  - macroeconomics
+  - time-series
+  - forecasting
+  - nowcasting
+  - stochastic-volatility
+  - climate-risk
+  - pymc
