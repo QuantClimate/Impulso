@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/QuantClimate/Impulso"
 url: "https://impulso.quantclimate.com/"
 license: MIT
-version: "0.3.0"
+version: "0.4.0"
 keywords:
   - bayesian
   - vector-autoregression
