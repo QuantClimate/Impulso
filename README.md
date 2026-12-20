@@ -31,18 +31,14 @@ VARData → VAR.fit() → FittedVAR → .set_identification_strategy() → Ident
 
 ### Key Features
 
-- **Full Bayesian inference** via PyMC's No-U-Turn Sampler (NUTS), with automatic diagnostics
-- **Minnesota priors** for regularization in high-dimensional VARs, with cross-lag scaling by relative variable scale (ADR-0015) and a per-variable prior mean on each own first lag (`own_lag_mean`) on both `MinnesotaPrior` and the conjugate `NIWPrior`
-- **Per-variable innovation priors**: Override the innovation scale prior for individual variables
-- **Flexible identification schemes**: Recursive (Cholesky), sign restrictions
-- **Forecasting**: Point forecasts, credible intervals, and scenario analysis
-- **Impulse response functions** (IRFs) with uncertainty quantification
-- **Forecast error variance decomposition** (FEVD)
-- **Historical decomposition** of variables into structural shocks
-- **Dynamic multipliers**: Response of endogenous variables to exogenous (VARX) drivers
+- **Three estimators, one downstream API**: Full NUTS MCMC (`VAR` via PyMC / optional `nutpie`), closed-form conjugate Normal-Inverse-Wishart (`ConjugateVAR` with closed-form `ModelEvidence` for Bayes factors), and mixed-frequency / ragged-edge nowcasting (`MixedFrequencyVAR` via Durbin–Koopman simulation smoothing)
+- **Minnesota priors**: Independent-Normal (`MinnesotaPrior`) and conjugate (`NIWPrior`) priors with cross-lag scaling by relative variable scale (ADR-0015), per-variable `own_lag_mean`, and per-variable innovation scale priors
+- **Flexible structural identification**: Recursive (`Cholesky`), `SignRestriction`, `ZeroSignRestriction` (Arias–Rubio-Ramírez–Waggoner), `LongRunRestriction` (Blanchard–Quah), and external-instrument `ProxySVAR`
+- **Volatility & heavy-tailed errors**: Clark-style `StochasticVolatility` (standalone or inside a VAR), deterministic conjugate breaks (`PandemicBreak`), and robust `StudentT` observation errors
+- **Forecasting & scenario analysis**: Density and mean forecasts, Waggoner–Zha `conditional_forecast`, Antolín-Díaz–Petrella–Rubio-Ramírez `structural_scenario` with Leeper–Zha plausibility (`q_cal`), and in-sample `counterfactual` edits
+- **Structural & reduced-form diagnostics**: Impulse response functions (IRFs), forecast error variance decompositions (FEVDs), propagated historical decompositions, exogenous dynamic multipliers, Granger causality & Toda–Yamamoto, and ADF/KPSS/Johansen pretests
 - **Embeddable VARs**: Build a VAR inside an existing PyMC model with `VAR.build_in_model`, with symbolic observed data or latent endogenous series generated in the model under a stationarity constraint, then wrap the posterior with `FittedVAR.from_posterior` (see ADR-0016). `VAR.compile_for_numpyro` compiles the same VAR for use inside a NumPyro model (see ADR-0018)
-- **Extensible protocols**: Plug in custom priors, samplers, and identification schemes
-- **Type-safe**: Frozen Pydantic models with full type hints
+- **Extensible protocols & type safety**: Plug in custom priors, samplers, volatility processes, error distributions, and identification schemes over frozen Pydantic models
 
 ## Installation
 
@@ -99,35 +95,45 @@ The tutorial [A VAR Inside a NumPyro Model](https://impulso.quantclimate.com/tut
 
 ```python
 import pandas as pd
-from impulso import VARData, VAR
+from impulso import VARData, VAR, Cholesky
 
 # Load your time series data
 df = pd.read_csv("data.csv", index_col="date", parse_dates=True)
 
 # Create validated VAR data
-data = VARData.from_df(df, endog_vars=["gdp", "inflation", "interest_rate"])
+data = VARData.from_df(df, endog=["gdp", "inflation", "interest_rate"])
 
 # Specify and fit a VAR(4) model with Minnesota prior
 var = VAR(lags=4, prior="minnesota")
 fitted = var.fit(data)
 
-# Generate forecasts
+# Generate probabilistic forecasts
 forecast = fitted.forecast(steps=12)
 forecast.plot()
 
 # Structural identification and impulse responses
-identified = fitted.set_identification_strategy("cholesky")
-irf = identified.impulse_response(steps=20)
+identified = fitted.set_identification_strategy(
+    Cholesky(ordering=["gdp", "inflation", "interest_rate"])
+)
+irf = identified.impulse_response(horizon=20)
 irf.plot()
 
 # Forecast error variance decomposition
-fevd = identified.fevd(steps=20)
+fevd = identified.fevd(horizon=20)
 fevd.plot()
 ```
 
 ## Documentation
 
 Full documentation, tutorials, and API reference: [https://impulso.quantclimate.com](https://impulso.quantclimate.com)
+
+Selected worked examples:
+
+- [Oil supply news with an external instrument (`ProxySVAR`)](https://impulso.quantclimate.com/tutorials/proxy-svar.html) — replicating Känzig (2021)
+- [Counterfactuals, conditional forecasts, and structural scenarios](https://impulso.quantclimate.com/tutorials/scenario-analysis.html) — ADPRR scenarios with plausibility diagnostics
+- [Nowcasting quarterly climate indicators (`MixedFrequencyVAR`)](https://impulso.quantclimate.com/tutorials/mixed-frequency-var.html) — ERA5 mixed-frequency & ragged-edge nowcasting
+- [Structural shocks in the atmosphere](https://impulso.quantclimate.com/tutorials/structural-analysis.html) — daily KNMI Cabauw mast weather dynamics
+- [Stationarity pitfalls in climate data](https://impulso.quantclimate.com/how-to/climate-pitfalls.html) — trends, anomalies, breaks, and cointegration
 
 ## Development
 
