@@ -341,3 +341,196 @@ class TestVARDataFromDF:
         df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
         with pytest.raises(TypeError, match="DatetimeIndex"):
             VARData.from_df(df, endog=["a", "b"])
+
+    def test_from_df_accepts_period_index(self):
+        rng = np.random.default_rng(7)
+        periods = pd.period_range("2000Q1", periods=24, freq="Q")
+        df = pd.DataFrame(rng.standard_normal((24, 2)), columns=["gdp", "cpi"], index=periods)
+        data = VARData.from_df(df, endog=["gdp", "cpi"])
+        assert isinstance(data.index, pd.DatetimeIndex)
+        assert data.index[0] == pd.Timestamp("2000-01-01")
+        assert len(data.index) == 24
+
+
+class _FakeCFTime:
+    """Lightweight duck-typed stand-in for cftime datetime objects."""
+
+    def __init__(self, year: int, month: int, day: int, calendar: str = "noleap") -> None:
+        self.year = year
+        self.month = month
+        self.day = day
+        self.hour = 0
+        self.minute = 0
+        self.second = 0
+        self.microsecond = 0
+        self.calendar = calendar
+
+    def __repr__(self) -> str:
+        return f"_FakeCFTime({self.year:04d}-{self.month:02d}-{self.day:02d}, {self.calendar!r})"
+
+
+class _FakeCFTimeIndex:
+    """Lightweight duck-typed stand-in for xarray.CFTimeIndex."""
+
+    def __init__(self, dates: list[str] | None = None, *, fail: bool = False) -> None:
+        self._dates = dates or []
+        self._fail = fail
+
+    def to_datetimeindex(self) -> pd.DatetimeIndex:
+        if self._fail:
+            raise ValueError("day is out of range for month (Feb 30)")
+        return pd.DatetimeIndex(self._dates)
+
+
+class TestVARDataFromXarray:
+    def test_from_xarray_endog_only(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(1)
+        time = pd.date_range("2000-01-01", periods=36, freq="MS")
+        ds = xr.Dataset(
+            {
+                "temperature": ("time", rng.standard_normal(36)),
+                "precipitation": ("time", rng.standard_normal(36)),
+                "unused": ("time", rng.standard_normal(36)),
+            },
+            coords={"time": time},
+        )
+        data = VARData.from_xarray(ds, endog=["temperature", "precipitation"])
+        assert data.endog.shape == (36, 2)
+        assert data.endog_names == ["temperature", "precipitation"]
+        assert data.exog is None
+        assert data.index.equals(time)
+
+    def test_from_xarray_with_exog_and_custom_time_dim(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(2)
+        dates = pd.date_range("1990-01-01", periods=24, freq="QS")
+        ds = xr.Dataset(
+            {
+                "temp": ("date", rng.standard_normal(24)),
+                "precip": ("date", rng.standard_normal(24)),
+                "forcing": ("date", np.linspace(0.0, 2.0, 24)),
+            },
+            coords={"date": dates},
+        )
+        data = VARData.from_xarray(ds, endog=["temp", "precip"], exog=["forcing"], time_dim="date")
+        assert data.endog.shape == (24, 2)
+        assert data.exog is not None
+        assert data.exog.shape == (24, 1)
+        assert data.exog_names == ["forcing"]
+
+    def test_from_xarray_accepts_cftime_like_coords(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(3)
+        cftimes = np.array([_FakeCFTime(2000 + m // 12, (m % 12) + 1, 15, calendar="noleap") for m in range(18)])
+        ds = xr.Dataset(
+            {
+                "t2m": ("time", rng.standard_normal(18)),
+                "wind": ("time", rng.standard_normal(18)),
+            },
+            coords={"time": cftimes},
+        )
+        data = VARData.from_xarray(ds, endog=["t2m", "wind"])
+        assert isinstance(data.index, pd.DatetimeIndex)
+        assert data.index[0] == pd.Timestamp("2000-01-15")
+        assert data.index[-1] == pd.Timestamp("2001-06-15")
+
+    def test_from_xarray_rejects_non_gregorian_cftime_date(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(4)
+        cftimes = np.array([
+            _FakeCFTime(2000, 2, 28, calendar="360_day"),
+            _FakeCFTime(2000, 2, 30, calendar="360_day"),
+            _FakeCFTime(2000, 3, 1, calendar="360_day"),
+        ])
+        ds = xr.Dataset(
+            {"a": ("time", rng.standard_normal(3)), "b": ("time", rng.standard_normal(3))},
+            coords={"time": cftimes},
+        )
+        with pytest.raises(ValueError, match="convert_calendar"):
+            VARData.from_xarray(ds, endog=["a", "b"])
+
+    def test_coerce_datetime_index_cftime_index_interface(self):
+        from impulso._time import coerce_datetime_index
+
+        ok = _FakeCFTimeIndex(["2000-01-01", "2000-02-01"])
+        idx = coerce_datetime_index(ok)
+        assert isinstance(idx, pd.DatetimeIndex)
+        assert len(idx) == 2
+
+        bad = _FakeCFTimeIndex(fail=True)
+        with pytest.raises(ValueError, match="convert_calendar"):
+            coerce_datetime_index(bad)
+
+    def test_coerce_datetime_index_datetime64_array_and_invalid_inputs(self):
+        from impulso._time import coerce_datetime_index
+
+        dt64 = np.array(["2000-01-01", "2000-02-01", "2000-03-01"], dtype="datetime64[ns]")
+        idx = coerce_datetime_index(dt64)
+        assert isinstance(idx, pd.DatetimeIndex)
+        assert list(idx) == list(pd.date_range("2000-01-01", periods=3, freq="MS"))
+
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(["2000-01-01", "2000-02-01"])
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(dt64.reshape(1, 3))
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            coerce_datetime_index(np.array([], dtype=object))
+
+    def test_from_xarray_rejects_non_dataset(self):
+        import xarray as xr
+
+        da = xr.DataArray(np.arange(10.0), dims=("time",), coords={"time": pd.date_range("2000-01-01", periods=10)})
+        with pytest.raises(TypeError, match=r"xarray\.Dataset"):
+            VARData.from_xarray(da, endog=["a", "b"])  # type: ignore[arg-type]
+
+    def test_from_xarray_rejects_missing_time_dim_or_coord(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(5)
+        ds_no_dim = xr.Dataset({"a": ("t", rng.standard_normal(10)), "b": ("t", rng.standard_normal(10))})
+        with pytest.raises(ValueError, match="time_dim 'time' not found"):
+            VARData.from_xarray(ds_no_dim, endog=["a", "b"])
+
+        ds_no_coord = xr.Dataset({"a": ("time", rng.standard_normal(10)), "b": ("time", rng.standard_normal(10))})
+        with pytest.raises(ValueError, match="no coordinate values"):
+            VARData.from_xarray(ds_no_coord, endog=["a", "b"])
+
+    def test_from_xarray_rejects_missing_variable(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(6)
+        time = pd.date_range("2000-01-01", periods=10, freq="MS")
+        ds = xr.Dataset({"a": ("time", rng.standard_normal(10))}, coords={"time": time})
+        with pytest.raises(ValueError, match="Variables not found in Dataset: 'b'"):
+            VARData.from_xarray(ds, endog=["a", "b"])
+
+    def test_from_xarray_rejects_multidimensional_spatial_variable(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(7)
+        time = pd.date_range("2000-01-01", periods=10, freq="MS")
+        ds = xr.Dataset(
+            {
+                "temp": (("time", "lat"), rng.standard_normal((10, 3))),
+                "precip": ("time", rng.standard_normal(10)),
+            },
+            coords={"time": time, "lat": [50.0, 51.0, 52.0]},
+        )
+        with pytest.raises(ValueError, match="must be 1-D"):
+            VARData.from_xarray(ds, endog=["temp", "precip"])
+
+    def test_from_xarray_rejects_non_datetime_coord(self):
+        import xarray as xr
+
+        rng = np.random.default_rng(8)
+        ds = xr.Dataset(
+            {"a": ("time", rng.standard_normal(10)), "b": ("time", rng.standard_normal(10))},
+            coords={"time": np.arange(10)},
+        )
+        with pytest.raises(TypeError, match="DatetimeIndex"):
+            VARData.from_xarray(ds, endog=["a", "b"])

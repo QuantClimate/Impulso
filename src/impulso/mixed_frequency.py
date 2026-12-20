@@ -38,6 +38,7 @@ from impulso._conjugate import split_intercept
 from impulso._mf_sampler import sample_mf_bvar
 from impulso._posterior import COEFFICIENTS, INTERCEPT, LATENT_ENDOG, posterior_dataset
 from impulso._posterior_validation import validate_posterior_schema
+from impulso._time import coerce_datetime_index, extract_xarray_columns
 from impulso.data import VARData, _duplicates, _format_names
 from impulso.evidence import ModelEvidence
 from impulso.fitted import FittedVAR
@@ -266,9 +267,9 @@ class MixedFrequencyData(ImpulsoBaseModel):
         """Construct `MixedFrequencyData` from a base-frequency pandas DataFrame.
 
         Args:
-            df: DataFrame indexed by a base-frequency `DatetimeIndex`, with
-                `NaN` in unobserved entries (intra-quarter dates, gaps, or
-                ragged edges).
+            df: DataFrame indexed by a base-frequency `DatetimeIndex` or
+                `PeriodIndex` (converted via `to_timestamp()`), with `NaN` in
+                unobserved entries (intra-quarter dates, gaps, or ragged edges).
             endog: Endogenous column names in variable order.
             aggregations: Optional mapping from variable name to an
                 `Aggregation` or shorthand (`"point"`, `"quarterly_average"`,
@@ -279,12 +280,12 @@ class MixedFrequencyData(ImpulsoBaseModel):
             Validated, read-only `MixedFrequencyData`.
 
         Raises:
-            TypeError: If `df.index` is not a `pd.DatetimeIndex`.
+            TypeError: If `df.index` is not a `pd.DatetimeIndex` or
+                `pd.PeriodIndex`.
             ValueError: If any column in `endog` is missing from `df` or fails
                 validation.
         """
-        if not isinstance(df.index, pd.DatetimeIndex):
-            raise TypeError(f"DataFrame must have a DatetimeIndex, got {type(df.index).__name__}.")
+        index = coerce_datetime_index(df.index)
         missing_cols = [c for c in endog if c not in df.columns]
         if missing_cols:
             raise ValueError(f"Columns not found in DataFrame: {_format_names(missing_cols)}.")
@@ -292,7 +293,43 @@ class MixedFrequencyData(ImpulsoBaseModel):
         return cls(
             endog=df[endog].to_numpy(dtype=np.float64, copy=True, na_value=np.nan),
             endog_names=list(endog),
-            index=df.index,
+            index=index,
+            aggregations=dict(aggregations) if aggregations is not None else {},
+        )
+
+    @classmethod
+    def from_xarray(
+        cls,
+        ds: xr.Dataset,
+        endog: list[str],
+        aggregations: Mapping[str, Aggregation | str] | None = None,
+        *,
+        time_dim: str = "time",
+    ) -> MixedFrequencyData:
+        """Construct `MixedFrequencyData` from a base-frequency `xarray.Dataset`.
+
+        Each variable in `endog` must be 1-D along `time_dim`; `NaN` entries
+        are preserved as unobserved intra-period dates, sensor gaps, or ragged
+        edges. Standard `datetime64` coordinates and Gregorian-compatible
+        `cftime` calendars are coerced to a `pd.DatetimeIndex`.
+
+        Args:
+            ds: Source `xarray.Dataset` at the shared base frequency.
+            endog: Endogenous data-variable names in variable order.
+            aggregations: Optional mapping from variable name to an
+                `Aggregation` or shorthand. Omitted variables default to
+                `"point"`.
+            time_dim: Name of the time dimension and coordinate. Defaults to
+                `"time"`.
+
+        Returns:
+            Validated, read-only `MixedFrequencyData`.
+        """
+        endog_arr, index = extract_xarray_columns(ds, endog, time_dim=time_dim)
+        return cls(
+            endog=endog_arr,
+            endog_names=list(endog),
+            index=index,
             aggregations=dict(aggregations) if aggregations is not None else {},
         )
 
