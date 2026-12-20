@@ -262,3 +262,23 @@ class TestIdentificationPublicAPI:
         import impulso
 
         assert "LongRunRestriction" in impulso.__all__
+
+
+class TestForecastScorePublicAPI:
+    def test_forecast_score_result_importable(self):
+        import impulso
+        from impulso import ForecastScoreResult
+        from impulso.results import ForecastScoreResult as Direct
+
+        assert ForecastScoreResult is Direct
+        assert "ForecastScoreResult" in impulso.__all__
+
+
+class TestVolatilityBreakPublicAPI:
+    def test_volatility_break_importable(self):
+        import impulso
+        from impulso import VolatilityBreak
+        from impulso.conjugate_volatility import VolatilityBreak as Direct
+
+        assert VolatilityBreak is Direct
+        assert "VolatilityBreak" in impulso.__all__

@@ -8,6 +8,7 @@ Add a new entry only for a method or field that is public API. Never add dead co
 _ = None
 
 # impulso.data / impulso.sv.data / impulso.mixed_frequency
+_.from_date
 _.from_df
 _.from_series
 _.from_xarray
@@ -42,7 +43,15 @@ _.structural_scenario
 _.posterior_from_samples
 
 # impulso.results
+crps  # ForecastScoreResult pydantic field
+pit  # ForecastScoreResult pydantic field
 _.difference
+_.expected_shortfall
+_.mean_energy_score
+_.prob_below
+_.prob_exceeds
+_.quantile
+_.score
 _.summary
 null_hypothesis  # StationarityTestResult pydantic field
 _.conclusions

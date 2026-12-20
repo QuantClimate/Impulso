@@ -459,3 +459,192 @@ def test_hdi_forwards_prob(make_result):
     assert (wide.lower.values <= narrow.lower.values).all()
     assert (narrow.upper.values <= wide.upper.values).all()
     assert ((wide.upper - wide.lower).values > (narrow.upper - narrow.lower).values).all()
+
+
+class TestForecastTailRiskQueries:
+    def _make_deterministic_forecast(self) -> ForecastResult:
+        # 1 chain x 100 draws: values 1..100 for gdp, -50..49 for cpi at every step
+        draws_gdp = np.arange(1.0, 101.0)
+        draws_cpi = np.arange(-50.0, 50.0)
+        arr = np.zeros((1, 100, 3, 2))
+        for step in range(3):
+            arr[0, :, step, 0] = draws_gdp + step * 10.0
+            arr[0, :, step, 1] = draws_cpi
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": ["gdp", "cpi"]})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        return ForecastResult(idata=idata, steps=3, var_names=["gdp", "cpi"])
+
+    def test_scalar_and_sequence_quantiles(self):
+        res = self._make_deterministic_forecast()
+        q50 = res.quantile(0.5)
+        assert list(q50.columns) == ["gdp", "cpi"]
+        assert q50.index.name == "step"
+        np.testing.assert_allclose(q50.values, res.median().values)
+
+        qs = res.quantile([0.05, 0.5, 0.95])
+        assert isinstance(qs.columns, pd.MultiIndex)
+        assert list(qs.columns.names) == ["variable", "quantile"]
+        assert (qs[("gdp", 0.05)] < qs[("gdp", 0.5)]).all()
+        assert (qs[("gdp", 0.5)] < qs[("gdp", 0.95)]).all()
+
+    def test_expected_shortfall_lower_and_upper(self):
+        res = self._make_deterministic_forecast()
+        es_low = res.expected_shortfall(0.05, tail="lower")
+        es_high = res.expected_shortfall(0.05, tail="upper")
+        q05 = res.quantile(0.05)
+        q95 = res.quantile(0.95)
+
+        # For 1..100, lowest 5 draws are [1, 2, 3, 4, 5] -> mean = 3.0; highest 5 are [96..100] -> mean = 98.0
+        np.testing.assert_allclose(es_low["gdp"].iloc[0], 3.0)
+        np.testing.assert_allclose(es_high["gdp"].iloc[0], 98.0)
+        assert (es_low.values <= q05.values).all()
+        assert (es_high.values >= q95.values).all()
+
+    def test_prob_exceeds_and_prob_below_scalar_and_mapping(self):
+        res = self._make_deterministic_forecast()
+        # For cpi = -50..49: 49 values > 0, 50 values < 0, 1 value == 0
+        above = res.prob_exceeds(0.0)
+        below = res.prob_below(0.0)
+        np.testing.assert_allclose(above["cpi"], 0.49)
+        np.testing.assert_allclose(below["cpi"], 0.50)
+        np.testing.assert_allclose(above["gdp"], 1.0)
+        np.testing.assert_allclose(below["gdp"], 0.0)
+
+        mapped = res.prob_exceeds({"gdp": 50.0, "cpi": 25.0})
+        assert list(mapped.columns) == ["gdp", "cpi"]
+        np.testing.assert_allclose(mapped["gdp"].iloc[0], 0.50)
+        np.testing.assert_allclose(mapped["cpi"].iloc[0], 0.24)
+
+        subset_below = res.prob_below({"cpi": 0.0})
+        assert list(subset_below.columns) == ["cpi"]
+        np.testing.assert_allclose(subset_below["cpi"], 0.50)
+
+    def test_conditional_forecast_and_scenario_support_tail_queries_with_hard_pin(self):
+        from impulso.results import ScenarioResult
+
+        rng = np.random.default_rng(10)
+        arr = rng.standard_normal((2, 40, 3, 2))
+        arr[:, :, :, 1] = 2.5  # hard-pinned variable
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": ["y1", "y2"]})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        cond = ConditionalForecastResult(idata=idata, steps=3, var_names=["y1", "y2"])
+        scen = ScenarioResult(idata=idata, steps=3, var_names=["y1", "y2"])
+
+        for result in (cond, scen):
+            np.testing.assert_allclose(result.quantile(0.05)["y2"], 2.5)
+            np.testing.assert_allclose(result.expected_shortfall(0.05, tail="lower")["y2"], 2.5)
+            np.testing.assert_allclose(result.expected_shortfall(0.05, tail="upper")["y2"], 2.5)
+            np.testing.assert_allclose(result.prob_exceeds({"y2": 2.0})["y2"], 1.0)
+            np.testing.assert_allclose(result.prob_below({"y2": 2.0})["y2"], 0.0)
+
+    def test_validation_errors(self):
+        res = self._make_deterministic_forecast()
+        with pytest.raises(ValueError, match="quantile q"):
+            res.quantile(1.5)
+        with pytest.raises(ValueError, match="at least one"):
+            res.quantile([])
+        with pytest.raises(ValueError, match="invalid values"):
+            res.quantile([0.1, -0.2])
+        with pytest.raises(ValueError, match="alpha"):
+            res.expected_shortfall(0.0)
+        with pytest.raises(ValueError, match="alpha"):
+            res.expected_shortfall(1.0)
+        with pytest.raises(ValueError, match="tail"):
+            res.expected_shortfall(0.05, tail="both")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="must not be empty"):
+            res.prob_exceeds({})
+        with pytest.raises(ValueError, match="Unknown variable"):
+            res.prob_exceeds({"missing": 1.0})
+        with pytest.raises(ValueError, match="finite"):
+            res.prob_below(np.nan)
+        with pytest.raises(ValueError, match="finite"):
+            res.prob_exceeds({"gdp": np.inf})
+
+
+class TestForecastScoring:
+    def _make_forecast(self, arr: np.ndarray, var_names: list[str]) -> ForecastResult:
+        da = xr.DataArray(arr, dims=["chain", "draw", "step", "variable"], coords={"variable": var_names})
+        idata = make_idata(posterior_predictive=xr.Dataset({"forecast": da}))
+        return ForecastResult(idata=idata, steps=arr.shape[2], var_names=var_names)
+
+    def test_crps_matches_bruteforce_pairwise_formula(self):
+        rng = np.random.default_rng(123)
+        draws = rng.standard_normal((2, 30, 4, 2))
+        actual = rng.standard_normal((4, 2))
+        res = self._make_forecast(draws, ["y1", "y2"])
+
+        score = res.score(actual)
+        flat = draws.reshape(-1, 4, 2)
+        for h in range(4):
+            for j in range(2):
+                x = flat[:, h, j]
+                y = actual[h, j]
+                brute = np.mean(np.abs(x - y)) - 0.5 * np.mean(np.abs(x[:, None] - x[None, :]))
+                np.testing.assert_allclose(score.crps.iloc[h, j], brute, atol=1e-12)
+
+    def test_degenerate_perfect_forecast_scores_zero(self):
+        actual = np.array([[1.0, -2.0], [3.0, 0.5], [-1.5, 4.0]])
+        draws = np.broadcast_to(actual[None, None, :, :], (2, 20, 3, 2)).copy()
+        res = self._make_forecast(draws, ["a", "b"])
+        score = res.score(actual)
+
+        np.testing.assert_allclose(score.crps.values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(score.energy_score.values, 0.0, atol=1e-12)
+        assert score.mean_energy_score == 0.0
+        assert score.covered.all().all()
+        summary = score.summary()
+        np.testing.assert_allclose(summary["rmse"].values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(summary["mae"].values, 0.0, atol=1e-12)
+        np.testing.assert_allclose(summary["coverage"].values, 1.0)
+
+    def test_energy_score_matches_crps_in_1d(self):
+        rng = np.random.default_rng(77)
+        draws = rng.standard_normal((1, 80, 3, 1))
+        actual = rng.standard_normal((3, 1))
+        res = self._make_forecast(draws, ["only"])
+        score = res.score(actual)
+        np.testing.assert_allclose(score.energy_score.values, score.crps["only"].values, atol=1e-12)
+
+    def test_proper_scoring_prefers_unbiased_over_shifted(self):
+        rng = np.random.default_rng(99)
+        actual = np.zeros((6, 2))
+        unbiased = self._make_forecast(rng.standard_normal((2, 200, 6, 2)), ["y1", "y2"])
+        biased = self._make_forecast(rng.standard_normal((2, 200, 6, 2)) + 3.0, ["y1", "y2"])
+
+        s_good = unbiased.score(actual)
+        s_bad = biased.score(actual)
+        assert (s_good.summary()["crps"] < s_bad.summary()["crps"]).all()
+        assert s_good.mean_energy_score < s_bad.mean_energy_score
+        assert (s_good.summary()["coverage"] > s_bad.summary()["coverage"]).all()
+
+    def test_dataframe_column_alignment_and_conditional_forecast_support(self):
+        rng = np.random.default_rng(5)
+        draws = rng.standard_normal((2, 40, 3, 2))
+        actual_arr = rng.standard_normal((3, 2))
+        actual_df = pd.DataFrame({"extra": [9.0, 9.0, 9.0], "y2": actual_arr[:, 1], "y1": actual_arr[:, 0]})
+
+        res = self._make_forecast(draws, ["y1", "y2"])
+        s_arr = res.score(actual_arr)
+        s_df = res.score(actual_df)
+        pd.testing.assert_frame_equal(s_arr.summary(), s_df.summary())
+        pd.testing.assert_frame_equal(s_arr.pit, s_df.pit)
+        assert ((s_df.pit.values >= 0.0) & (s_df.pit.values <= 1.0)).all()
+
+        cond = ConditionalForecastResult(idata=res.idata, steps=3, var_names=["y1", "y2"])
+        pd.testing.assert_frame_equal(cond.score(actual_df).summary(), s_df.summary())
+
+    def test_score_validation_errors(self):
+        rng = np.random.default_rng(6)
+        res = self._make_forecast(rng.standard_normal((2, 10, 3, 2)), ["y1", "y2"])
+        actual = np.zeros((3, 2))
+
+        with pytest.raises(ValueError, match="hdi_prob"):
+            res.score(actual, hdi_prob=1.0)
+        with pytest.raises(ValueError, match="missing variable"):
+            res.score(pd.DataFrame({"y1": [0.0, 0.0, 0.0]}))
+        with pytest.raises(ValueError, match="must have shape"):
+            res.score(np.zeros((4, 2)))
+        bad = actual.copy()
+        bad[0, 0] = np.nan
+        with pytest.raises(ValueError, match="NaN or Inf"):
+            res.score(bad)

@@ -271,14 +271,23 @@ class IdentifiedVAR(ImpulsoBaseModel):
             )
         return P_path
 
-    def impulse_response(self, horizon: int = 20, at: AtParam = None) -> IRFResult:
+    def impulse_response(
+        self,
+        horizon: int = 20,
+        at: AtParam = None,
+        cumulative: bool = False,
+    ) -> IRFResult:
         """Compute structural impulse response functions.
 
         The impulse response traces the dynamic response of each endogenous
         variable to a unit structural shock at horizons `0..h`. It is built
         from the reduced-form lag matrices `A_1..A_p`, propagated into MA
         coefficients `Phi_h`, and the structural shock matrix `P`: the
-        response at horizon `h` is `Phi_h @ P`.
+        response at horizon `h` is `Phi_h @ P`. When `cumulative=True`, the
+        responses are cumulated across horizons *per posterior draw* before any
+        posterior summary is taken (`sum_{k=0}^h Phi_k @ P`), giving valid
+        credible intervals for level responses when variables are modelled in
+        growth rates or differences.
 
         Note:
             **Shock size under heavy-tailed errors.** A "unit shock" is one
@@ -296,6 +305,9 @@ class IdentifiedVAR(ImpulsoBaseModel):
             horizon: Number of periods.
             at: Time index for the structural shock matrix
                 (see :meth:`shock_matrix` for accepted forms).
+            cumulative: If `True`, cumulate impulse responses across horizons
+                per posterior draw so horizon `h` reports the cumulative
+                response over `0..h`. Defaults to `False`.
 
         Returns:
             IRFResult with IRF posterior draws.
@@ -307,6 +319,8 @@ class IdentifiedVAR(ImpulsoBaseModel):
         if "time" in P.dims:
             # P: (C, D, T, n, n) → IRF: (C, D, T, H+1, n, n)
             irfs = Phi_arr[:, :, np.newaxis, :, :, :] @ P.values[:, :, :, np.newaxis, :, :]
+            if cumulative:
+                irfs = np.cumsum(irfs, axis=3)
             irf_da = xr.DataArray(
                 irfs,
                 dims=["chain", "draw", "time", "horizon", "response", "shock"],
@@ -321,6 +335,8 @@ class IdentifiedVAR(ImpulsoBaseModel):
         else:
             # P: (C, D, n, n) → IRF: (C, D, H+1, n, n)
             irfs = Phi_arr @ P.values[:, :, np.newaxis, :, :]
+            if cumulative:
+                irfs = np.cumsum(irfs, axis=2)
             irf_da = xr.DataArray(
                 irfs,
                 dims=["chain", "draw", "horizon", "response", "shock"],
@@ -332,7 +348,7 @@ class IdentifiedVAR(ImpulsoBaseModel):
                 name="irf",
             )
         idata = make_idata(posterior_predictive=xr.Dataset({"irf": irf_da}))
-        return IRFResult(idata=idata, horizon=horizon, var_names=self.var_names)
+        return IRFResult(idata=idata, horizon=horizon, var_names=self.var_names, cumulative=cumulative)
 
     def _fevd_guard(self, fevd_arr: np.ndarray) -> np.ndarray:
         """Mask FEVD shares that are not identified.

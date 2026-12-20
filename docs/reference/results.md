@@ -9,6 +9,7 @@
 
    VARResultBase
    ForecastResult
+   ForecastScoreResult
    ConditionalForecastResult
    ScenarioResult
    DynamicMultiplierResult

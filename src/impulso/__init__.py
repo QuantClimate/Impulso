@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from impulso._linalg import lag_matrices
     from impulso._ma import compute_ma_phi
     from impulso.conjugate import ConjugateVAR
-    from impulso.conjugate_volatility import ConjugateVolatility, PandemicBreak
+    from impulso.conjugate_volatility import ConjugateVolatility, PandemicBreak, VolatilityBreak
     from impulso.evidence import EvidenceComparison, ModelEvidence, compare_evidence
     from impulso.fitted import FittedVAR
     from impulso.identification import Cholesky, LongRunRestriction, ProxySVAR, SignRestriction, ZeroSignRestriction
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         DynamicMultiplierResult,
         FEVDResult,
         ForecastResult,
+        ForecastScoreResult,
         GrangerCausalityResult,
         HDIResult,
         HistoricalDecompositionResult,
@@ -75,6 +76,7 @@ __all__ = [
     "FittedSV",
     "FittedVAR",
     "ForecastResult",
+    "ForecastScoreResult",
     "Gaussian",
     "GrangerCausalityResult",
     "HDIResult",
@@ -105,6 +107,7 @@ __all__ = [
     "StudentT",
     "VARData",
     "VariablePath",
+    "VolatilityBreak",
     "VolatilityProcess",
     "VolatilityResult",
     "ZeroSignRestriction",
@@ -140,11 +143,13 @@ _LAZY_IMPORTS: dict[str, str] = {
     "ConjugateVAR": "impulso.conjugate",
     "ConjugateVolatility": "impulso.conjugate_volatility",
     "PandemicBreak": "impulso.conjugate_volatility",
+    "VolatilityBreak": "impulso.conjugate_volatility",
     "ModelEvidence": "impulso.evidence",
     "EvidenceComparison": "impulso.evidence",
     "compare_evidence": "impulso.evidence",
     "NUTSSampler": "impulso.samplers",
     "ForecastResult": "impulso.results",
+    "ForecastScoreResult": "impulso.results",
     "ConditionalForecastResult": "impulso.results",
     "CounterfactualResult": "impulso.results",
     "ScenarioResult": "impulso.results",
