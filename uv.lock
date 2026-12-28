@@ -2567,7 +2567,7 @@ wheels = [
 
 [[package]]
 name = "numpyro"
-version = "0.22.0"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -2578,9 +2578,9 @@ dependencies = [
     { name = "numpy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/02/da157d8fb360d89ea4a3d90af3ef07567c0c03e24eed18f65471c0383dcf/numpyro-0.22.0.tar.gz", hash = "sha256:d428b688f7c6d1f9089b730c242a3817452609e3672bd62bbc1b02ce17f069bb", size = 496904, upload-time = "2026-09-18T08:51:38.998Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/29/010de1e52e470f1c1f0136ef7351073967e27ab08089926ff97af45fa1b0/numpyro-0.23.0.tar.gz", hash = "sha256:5feec292d6498b1ee357256116d8a05c0aa43d2bbb1634ef2ff6e4733ac6e7ab", size = 563956, upload-time = "2026-12-22T07:12:44.083Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/92/9ae7feac5d317e3b936ac61ff1695634df8dc28f928486e1490f74dcbab6/numpyro-0.22.0-py3-none-any.whl", hash = "sha256:0bbcd8e5319876306eaea595bc78c09201cbcde89bd5856f2867ab65e1dab0a5", size = 444911, upload-time = "2026-09-18T08:51:37.81Z" },
+    { url = "https://files.pythonhosted.org/packages/01/9a/cfca8dbe096fc80ba191cd6cf339138980f55fdf7666f0f15226e975b2f2/numpyro-0.23.0-py3-none-any.whl", hash = "sha256:52ff012d2e938e44c77ab98ae8bdaf0a44a1d62f2e8139a77846ebe9819022d5", size = 491324, upload-time = "2026-12-22T07:12:42.724Z" },
 ]
 
 [[package]]
@@ -3636,14 +3636,11 @@ wheels = [
 
 [[package]]
 name = "qc-core"
-version = "0.0.5"
+version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "matplotlib" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/60/f3/f638cbd09b4e90b56b065222eca178503898bc071088dc72b4bb6812a85e/qc_core-0.0.5.tar.gz", hash = "sha256:f6fca8e3751e078df0a58cd8d40b6093d5a99d5b720a4e54694ea81455b44a83", size = 986653, upload-time = "2026-10-14T06:39:08.079Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/26/19f82dd98744d825bf1ca86cb5efa2cc111a20ccf6693fd7d91b03af357b/qc_core-0.1.0.tar.gz", hash = "sha256:01471523e122aac799aced0c5658af933724df1568928adf120b50478107ad5a", size = 986471, upload-time = "2026-12-21T17:56:27.524Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/66/0f2e0e016c9280024d9cf21ae0df4b60c6c5ca797146253e07aa095984d6/qc_core-0.0.5-py3-none-any.whl", hash = "sha256:9ab19cbb9b606aee457c2054ca14c8f99b08de2bc6fc2b78f9d224c215ba92c3", size = 985766, upload-time = "2026-10-14T06:39:06.353Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/dc/5646e5e4488f2f583c5e45cd9386da71afc52aeec4b1ae95d6609de48dcf/qc_core-0.1.0-py3-none-any.whl", hash = "sha256:3bdb509cdba0edeb23273b4090d83739ac75c5ccbe2eac3ed2b4edaa508f9f09", size = 986566, upload-time = "2026-12-21T17:56:26.002Z" },
 ]
 
 [[package]]
